@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "TRACERS Turbulence Lab"
+abstract: "Turbulence diagnostics for data of the NASA TRACERS mission in the browser: event overview, power and wavelet spectra, PDFs, structure functions, phase coherence and PVI."
+authors:
+  - family-names: "Wójcik"
+    given-names: "Dariusz A."
+    website: "https://dwojcik1.github.io"
+version: 0.1.0
+license: Apache-2.0
+url: "https://tracers-turbulence-lab.streamlit.app"
+repository-code: "https://github.com/dwojcik1/tracers-turbulence-lab"
+keywords:
+  - space physics
+  - plasma turbulence
+  - TRACERS
+  - polar cusp
+  - magnetosphere
+  - ionosphere
