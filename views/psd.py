@@ -69,7 +69,7 @@ def _manual_ranges(place, f, p, lo: float, hi: float, name: str) -> list:
 
 
 def render_psd_analysis(datasets: dict, info: dict, subsample_pts: int):
-    from physics import spectral_breaks, fit_range, fit_limits, noise_spectrum, find_target_alpha_range
+    from physics import spectral_breaks, fit_range, fit_limits, noise_onset, noise_spectrum, find_target_alpha_range
     from plots import psd_ranges_plot
     valid = valid_datasets(datasets)
     keys = sorted(valid, key=lambda k: (valid[k].attrs.get('label') not in ('δB', 'B', 'δE'), is_position(valid[k])))
@@ -98,6 +98,7 @@ def render_psd_analysis(datasets: dict, info: dict, subsample_pts: int):
     lo0, hi0, why = fit_limits(ff, pp, psd.sampling_frequency / 2, noise_spectrum(instrument, ff, parts),
                                waves=instrument in ('MSC', 'EFI'))
 
+    only_noise = noise_onset(ff, pp, noise_spectrum(instrument, ff, parts)) < 3 * lo0
     marks = gyro_marks(info)
     name = f"{key}_{col}"
     row = control_row("fit")
@@ -111,7 +112,12 @@ def render_psd_analysis(datasets: dict, info: dict, subsample_pts: int):
         lo = number_box(row, "Fit from", widget_key(f"psd_lo_{name}"), f[0], f[-1], lo0, "Hz", 120)
         hi = number_box(row, "Fit to", widget_key(f"psd_hi_{name}"), f[0], f[-1], hi0, "Hz", 120,
                         help=f"Starts at {why}. Raise it to fit more of the spectrum.")
-        if lo < hi:
+        chosen = any(st.session_state.get(k) != st.session_state.get(f"_first_{k}")
+                     for k in (widget_key(f"psd_lo_{name}"), widget_key(f"psd_hi_{name}")))
+        if only_noise and not chosen:
+            st.warning("This spectrum lies within 3 times the quiet level of the instrument, so its slopes would describe the "
+                       "instrument and not the plasma. No ranges are fitted. To fit them anyway, change Fit from or Fit to.")
+        elif lo < hi:
             ranges = spectral_breaks(ff, pp, max_ranges=int(k), f_lo=lo, f_hi=hi)
             if not ranges:
                 st.error("The spectrum has too few points between these frequencies. Lower Fit from or raise Fit to.")
