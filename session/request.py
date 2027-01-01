@@ -8,7 +8,7 @@ spacecraft (probe), coordinates and time range. An uploaded file is {'items': []
 import streamlit as st
 
 from errors import DataError
-from tracers_data import INSTRUMENTS, MISSION_START, SPACECRAFT, craft, expected_samples, spec_label
+from tracers_data import INSTRUMENTS, MISSION_START, SPACECRAFT, coordinates, craft, expected_samples, spec_label
 
 MAX_SAMPLES = 8_000_000      # per product: keeps a free Streamlit Cloud instance within memory
 MAX_TOTAL_SAMPLES = 16_000_000   # all products of a request together
@@ -24,7 +24,7 @@ def go_to(page: str):
 
 
 def request_item(inst: str, product: str, probe: str, coord: str, trange) -> dict:
-    coords = INSTRUMENTS[inst].coords[product]
+    coords = coordinates(inst, product, probe)
     return {'inst': inst, 'product': product, 'probe': probe, 'coord': coord if coord in coords else coords[0],
             'trange': list(trange)}
 

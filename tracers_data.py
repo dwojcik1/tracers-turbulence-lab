@@ -84,6 +84,13 @@ def product_label(inst: str, product: str) -> str:
     return INSTRUMENTS[inst].products.get(product, product)
 
 
+def coordinates(inst: str, product: str, probes) -> tuple:
+    """Coordinate systems with data for all of these spacecraft, the first is the default. The MSC files of TRACERS 1 hold no
+    field-aligned data: its attitude is not public (every file checked up to September 2026)."""
+    coords = INSTRUMENTS[inst].coords[product]
+    return tuple(c for c in coords if c != 'fac') if inst == 'msc' and '1' in probes else coords
+
+
 def spec_label(spec: dict) -> str:
     """'MAG perturbation δB' for a load-list entry."""
     label = product_label(spec['inst'], spec['product']).split(',')[0]
@@ -214,12 +221,12 @@ def on_disk(item: dict) -> bool:
 _down_until = 0.0          # after a failed connection CDAWeb is not asked again before this time
 
 
-def _get(url: str, timeout: tuple, **kwargs):
+def _get(url: str, timeout: tuple, again: bool = False, **kwargs):
     """A GET from CDAWeb. When it cannot be reached, requests in the next half minute fail at once, so that a list of
     products does not wait for one timeout after another."""
     import requests
     global _down_until
-    if time.monotonic() < _down_until:
+    if time.monotonic() < _down_until and not again:
         raise Unreachable("CDAWeb could not be reached")
     try:
         return requests.get(url, timeout=timeout, **kwargs)
@@ -235,7 +242,7 @@ def _ask_cdaweb(dataset: str, variables: tuple, t0: pd.Timestamp, t1: pd.Timesta
     url = f"{CDAWEB_REST}/{dataset}/data/{a},{b}/{','.join(variables)}"
     for attempt in range(2):
         try:
-            r = _get(url, (8, 120), params={'format': 'cdf'}, headers={'Accept': 'application/json'})
+            r = _get(url, (8, 120), again=attempt > 0, params={'format': 'cdf'}, headers={'Accept': 'application/json'})
             if r.status_code == 404:          # CDAWeb answers 404 for a range with no data
                 raise NoData(f"CDAWeb has no {dataset} data in this interval")
             r.raise_for_status()
@@ -245,6 +252,10 @@ def _ask_cdaweb(dataset: str, variables: tuple, t0: pd.Timestamp, t1: pd.Timesta
             answer = _get(files[0], (8, 120))
             answer.raise_for_status()
             return answer.content
+        except Unreachable as e:
+            if attempt or not e.__cause__:          # no cause: not even tried, because it was down a moment ago
+                raise
+            time.sleep(2)
         except requests.exceptions.RequestException as e:
             busy = isinstance(e, requests.exceptions.HTTPError) and e.response.status_code in (429, 500, 502, 503, 504)
             if attempt or not busy:
@@ -407,8 +418,8 @@ def load(inst: str, product: str, probe: str, trange, coord: str) -> dict:
     if probe not in spec.craft:
         raise NoData(f"{craft(probe)} has no public {spec.short} data",
                      "Choose TRACERS 2. Its twin sensor on TRACERS 1 has no public data yet.")
-    if coord not in spec.coords[product]:
-        coord = spec.coords[product][0]
+    if coord not in coordinates(inst, product, probe):
+        coord = coordinates(inst, product, probe)[0]
     if inst == 'orbit':
         df = positions(probe, trange[0], trange[1], coord)
     else:

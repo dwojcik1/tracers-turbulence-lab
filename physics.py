@@ -678,6 +678,7 @@ def fit_limits(f: np.ndarray, p: np.ndarray, f_nyquist: float, noise: Optional[n
 
 _RESPONSE_DIR = os.path.join(os.path.dirname(__file__), 'assets', 'response')
 RESPONSE = {'MSC': ('msc.csv', 3.0), 'EFI': ('efi_eac.csv', 8.0)}      # file, lowest frequency kept in Hz
+_PERIODS = 6           # a stretch must hold this many periods of a frequency: a snapshot of 0.5 s starts at 12 Hz
 
 
 def sensor_response(instrument: str, component: int) -> tuple:
@@ -691,12 +692,13 @@ def remove_response(x: np.ndarray, dt: float, instrument: str) -> np.ndarray:
     """A waveform (N, components) without gaps, divided by the response of its sensor in the frequency domain.
 
     The L2 waveforms are calibrated at one frequency. Below the lowest frequency kept, the response is so small that
-    the division would only raise noise, so those frequencies are removed. Both ends are extended by their mirror
+    the division would only raise noise, so those frequencies are removed, and in a short snapshot those with fewer than
+    _PERIODS periods. Both ends are extended by their mirror
     image, which keeps the jump between them out of the result."""
     from scipy import fft
-    lowest = RESPONSE[instrument][1]
     x = np.asarray(x, dtype=np.float64)
     n = len(x)
+    lowest = max(RESPONSE[instrument][1], _PERIODS / (n * dt))
     pad = min(n - 1, int(round(2.0 / dt)))
     size = fft.next_fast_len(n + 2 * pad, real=True)
     f = fft.rfftfreq(size, dt)
@@ -731,6 +733,8 @@ def wave_spectrogram(x: np.ndarray, t_ns: np.ndarray, dt: float, f_lo: float, co
     edges = 10 ** np.arange(np.log10(f_lo), np.log10(f[-1]) + 1 / per_decade, 1 / per_decade)
     which = np.digitize(f, edges)
     bins = np.unique(which[(f >= f_lo)])
+    lowest = np.concatenate([np.full(len(range(a, b - size + 1, size // 2)), _PERIODS / ((b - a) * dt))
+                             for a, b in zip(starts, ends)])           # filtered below it, see remove_response
     window = np.hanning(size)
     scale = 2 * dt / np.sum(window ** 2)
     spectra = np.empty((len(first), len(bins)), dtype=np.float64)
@@ -741,6 +745,7 @@ def wave_spectrogram(x: np.ndarray, t_ns: np.ndarray, dt: float, f_lo: float, co
         for k, b in enumerate(bins):
             spectra[a:a + 512, k] = power[:, (which == b) & (f >= f_lo)].mean(axis=1)
     centers = np.array([f[(which == b) & (f >= f_lo)].mean() for b in bins])
+    spectra[centers[None, :] < lowest[:, None]] = np.nan
     middle = t_ns[first] + int(size / 2 * dt * 1e9)
     step = int(np.ceil(len(first) / columns))
     if step > 1:                      # average neighbors, but not across a gap

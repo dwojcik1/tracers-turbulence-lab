@@ -114,4 +114,4 @@ def render_overview(datasets: dict, info: dict, subsample_pts: int):
                    "MAG minus the IGRF model field in field-aligned coordinates. ∥ is along the model field, ⊥2 along z × R with R "
                    "from the Earth to the spacecraft, which is mostly east or west, and ⊥1 completes the set. Waves: power of MSC "
                    "and EFI summed over their components, from windows of 0.5 s, divided by the response of the sensors. Outside "
-                   "the regions of interest the wave sensors record 0.5 s about once a minute, drawn as thin lines.")
+                   "the regions of interest the wave sensors record 0.5 s about once a minute, drawn as thin lines from 12 Hz up.")

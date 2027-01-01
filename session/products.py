@@ -51,7 +51,7 @@ def pass_of(probe: str, trange):
     import pandas as pd
     roi = regions_of_interest(probe)
     a, b = (pd.Timestamp(t) for t in trange)
-    overlap = (np.minimum(roi['end'], b) - np.maximum(roi['start'], a)).dt.total_seconds().to_numpy()
+    overlap = (roi['end'].clip(upper=b) - roi['start'].clip(lower=a)).dt.total_seconds().to_numpy()
     if not len(roi) or overlap.max() <= 0:
         return None
     return roi, int(np.argmax(overlap))

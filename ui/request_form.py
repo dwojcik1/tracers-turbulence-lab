@@ -6,7 +6,7 @@ import streamlit as st
 
 from session.loading import run_load
 from session.request import TIME_FORMAT, go_to, item_label, request_item, request_problems
-from tracers_data import COORDS, INSTRUMENTS, SPACECRAFT, craft, on_disk, product_label
+from tracers_data import COORDS, INSTRUMENTS, SPACECRAFT, coordinates, craft, on_disk, product_label
 from ui.availability import render_availability
 from ui.form_parts import step_heading, time_range_inputs
 from ui.messages import show_problem
@@ -91,10 +91,13 @@ def render_tracers_form():
     cols = st.columns(2)
     product = _select(cols[0], "Product", list(inst.products), f"product_{inst_key}",
                       format_func=lambda r: product_label(inst_key, r))
-    coords = list(inst.coords[product])
+    coords = list(coordinates(inst_key, product, public or list(inst.craft)))
     coord = coords[0]
     if coord:
         coord = _select(cols[1], "Coordinates", coords, f"coord_{inst_key}_{product}", format_func=COORDS.get, help=COORD_HELP)
+    if inst_key == 'msc' and '1' in public:
+        st.caption("TRACERS 1 has no MSC data in field-aligned coordinates, because its attitude is not public. The sum over the "
+                   "components does not depend on the coordinates, so its spectra can still be compared.")
     source = f"Dataset `TS{(public or ['2'])[0]}_{inst.dataset}` at CDAWeb" if inst.dataset else "Orbits of SSCWeb"
     st.caption(f"{source}. Only the chosen time range is downloaded, at most {inst.max_hours:g} h at once.")
 
