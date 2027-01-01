@@ -26,6 +26,7 @@ from errors import DamagedFile, DataError, NoData, Unreachable, explained
 log = logging.getLogger(__name__)
 
 CACHE_DIR = os.environ.get('TRACERS_DATA_DIR') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '.cache')
+EXAMPLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'example')     # CDAWeb files of one pass
 CACHE_BYTES = 2_000_000_000      # downloads kept on disk; the oldest are deleted beyond it
 MISSION_START = date(2025, 8, 4)        # first public data
 R_E_KM = 6371.2
@@ -193,8 +194,12 @@ def _variables(inst: str, product: str, probe: str, coord: str) -> tuple:
 
 
 def _request_path(dataset: str, variables: tuple, t0: pd.Timestamp, t1: pd.Timestamp) -> str:
+    """Where the answer to a request is kept: in the cache, or with the app for the first example event, which therefore
+    opens at once and also while CDAWeb is down."""
     key = hashlib.sha1("|".join((dataset, *variables, str(t0), str(t1))).encode()).hexdigest()[:16]
-    return _cache_path('cdaweb', f"{dataset}_{t0:%Y%m%dT%H%M%S}_{key}.cdf")
+    name = f"{dataset}_{t0:%Y%m%dT%H%M%S}_{key}.cdf"
+    example = os.path.join(EXAMPLE_DIR, name)
+    return example if os.path.exists(example) else _cache_path('cdaweb', name)
 
 
 def on_disk(item: dict) -> bool:
@@ -252,8 +257,10 @@ def fetch(inst: str, product: str, probe: str, coord: str, trange) -> str:
     t0, t1 = pd.Timestamp(trange[0]), pd.Timestamp(trange[1])
     dataset, variables = dataset_id(inst, probe), _variables(inst, product, probe, coord)
     path = _request_path(dataset, variables, t0, t1)
+    if path.startswith(EXAMPLE_DIR):
+        return path
     if os.path.exists(path):
-        os.utime(path)
+        os.utime(path)           # the cache deletes the files used longest ago
     else:
         _write(path, _ask_cdaweb(dataset, variables, t0, t1))
         _trim_cache('cdaweb')
@@ -420,7 +427,8 @@ def load(inst: str, product: str, probe: str, trange, coord: str) -> dict:
                     energy = f"ts{probe}_l2_{inst}_energy"
                     df = _spectra(cdf, names[0], energy, trange, spec.short)
         except DamagedFile:
-            os.unlink(path)
+            if not path.startswith(EXAMPLE_DIR):
+                os.unlink(path)
             raise
         if inst in ('mag', 'magic', 'msc'):
             df = _vector_frame(t, y, 'B')

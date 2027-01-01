@@ -19,6 +19,8 @@ The app reads level 2 data from [CDAWeb](https://cdaweb.gsfc.nasa.gov). A daily 
 
 Orbits come from [SSCWeb](https://sscweb.gsfc.nasa.gov), the solar wind from 1-min OMNI, and the times of the passes from the region of interest (ROI) lists of the University of Iowa. The form shows the passes of a day and the instruments with data on it. You can also plot the orbits or upload a CDF file of your own.
 
+The files of the first example event, a cusp pass of TRACERS 2 on 22 December 2025, come with the app in `assets/example`, so it opens at once and also while CDAWeb is down.
+
 ## Analysis
 
 The event overview puts electrons, ions, the field perturbation and the power of magnetic and electric waves of one pass under each other. Another page shows the place of both spacecraft in magnetic latitude and local time, the time between them, and the solar wind upstream.
