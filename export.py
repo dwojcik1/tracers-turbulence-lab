@@ -19,7 +19,7 @@ FORMATS = {"CSV (.csv)": ('csv', 'text/csv'), "Text, Tab-Separated (.txt)": ('tx
            "CDF, ISTP (.cdf)": ('cdf', 'application/octet-stream'), "netCDF-4 (.nc)": ('nc', 'application/x-netcdf')}
 WHOLE = ('cdf', 'nc')          # formats that hold several datasets
 _FILL = -1.0e31
-_ASCII = str.maketrans({'²': '^2', '³': '^3', '⁻': '-', '⁰': '0', '·': ' ', '−': '-'})
+_ASCII = str.maketrans({'²': '^2', '³': '^3', '⁻': '-', '⁰': '0', '·': ' ', '−': '-', '–': '_', 'δ': 'd', '⊥': '_perp', '∥': '_par', '°': 'deg'})
 
 
 def _slug(name: str) -> str:
@@ -97,12 +97,12 @@ def to_cdf(datasets: dict) -> bytes:
                            'TIME_BASE': 'J2000'}, _tt2000(df.index))
             depend = {}
             if df.attrs.get('kind') == 'spectrogram':
-                energy = f"{_slug(name)}_energy"
+                energy = f"{_slug(name)}_{_slug(df.attrs['channel_name'])}"
                 cdf.write_var({'Variable': energy, 'Data_Type': cdf.CDF_DOUBLE, 'Num_Elements': 1, 'Rec_Vary': False,
                                'Dim_Sizes': [df.shape[1]]},
-                              {'CATDESC': 'Channel energy', 'FIELDNAM': 'Energy', 'VAR_TYPE': 'support_data',
-                               'UNITS': df.attrs.get('energy_unit', 'eV')},
-                              np.asarray(df.attrs.get('energies'), dtype=np.float64))
+                              {'CATDESC': df.attrs['channel_name'], 'FIELDNAM': df.attrs['channel_name'], 'VAR_TYPE': 'support_data',
+                               'UNITS': _unit(df.attrs['channel_unit'].replace('°', 'deg'))},
+                              np.asarray(df.attrs['channels'], dtype=np.float64))
                 depend = {'DEPEND_1': energy}
             for var, cols in groups.items():
                 data = df[cols].to_numpy(dtype=np.float64)
@@ -138,13 +138,13 @@ def to_netcdf(datasets: dict) -> bytes:
                 for var, cols in groups.items():
                     dims = ('time',)
                     if len(cols) > 1:
-                        dim = 'energy' if spectrum else 'component'
+                        dim = _slug(df.attrs['channel_name']) if spectrum else 'component'
                         if dim not in g.dimensions:
                             g.createDimension(dim, len(cols))
                             c = g.createVariable(dim, 'f8' if spectrum else str, (dim,))
                             if spectrum:
-                                c[:] = np.asarray(df.attrs.get('energies'), dtype=np.float64)
-                                c.units = df.attrs.get('energy_unit', 'eV')
+                                c[:] = np.asarray(df.attrs['channels'], dtype=np.float64)
+                                c.units = df.attrs['channel_unit']
                             else:
                                 c[:] = np.array([str(x) for x in cols], dtype=object)
                         dims += (dim,)

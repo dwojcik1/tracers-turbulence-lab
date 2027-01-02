@@ -10,6 +10,7 @@ from session.field import gyro_marks, marks_note
 from session.products import load_product
 from session.request import request_item, request_problems
 from session.timing import timed
+from sources import forget_failures
 from tracers_data import INSTRUMENTS, SPACECRAFT, WAVEFORM_HZ, craft, prefetch
 from ui.controls import control_row, pick_context, server_only
 from ui.datasets import interval_title, title_span
@@ -17,20 +18,24 @@ from ui.drawing import spectrogram_panel, subsample
 from ui.messages import show_problem
 from ui.plot_state import details_area, plot_suffix, show_figure, show_notes, widget_key
 
-_PANELS = {"Electrons": ('ace', 'flux', ''), "Ions": ('aci', 'flux', ''), "Magnetic Perturbation": ('mag', 'db', 'fac'),
-           "Magnetic Waves": ('msc', 'all', 'tscs'), "Electric Waves": ('efi', 'all', 'tscs')}
+# panel -> instrument, product, coordinates and, for level 3, the name of the dataset
+_PANELS = {"Electrons": ('ace', 'flux', ''), "Pitch Angles": ('pad', 'angles', '', 'Pitch Angles 0.1–1 keV'), "Ions": ('aci', 'flux', ''),
+           "Magnetic Perturbation": ('mag', 'db', 'fac'), "Magnetic Waves": ('msc', 'all', 'tscs'),
+           "Electric Waves": ('efi', 'all', 'tscs'), "Wave Normal Angle": ('wna', 'polarization', '', 'Wave Normal Angle'),
+           "Ellipticity": ('wna', 'polarization', '', 'Ellipticity')}
+_DEFAULT = ["Electrons", "Ions", "Magnetic Perturbation", "Magnetic Waves", "Electric Waves"]
 
 
 @st.cache_data(show_spinner=False, ttl=6 * 3600, max_entries=24)
 def _wave_power(inst: str, product: str, coord: str, probe: str, trange: tuple):
-    """(times, frequencies, PSD summed over the components, unit) of a wave sensor."""
+    """(times, frequencies, PSD summed over the components, attrs) of a wave sensor."""
     import pandas as pd
     from physics import wave_spectrogram
     from ui.datasets import vector_components
     df = next(iter(load_product(inst, product, probe, trange, coord).values()))
     t, f, p = wave_spectrogram(df[vector_components(df)].to_numpy(), df.index.values.astype('datetime64[ns]').astype(np.int64),
                                1 / WAVEFORM_HZ, df.attrs['lowest_hz'])
-    return pd.DatetimeIndex(t.astype('datetime64[ns]')), f, p, df.attrs['unit']
+    return pd.DatetimeIndex(t.astype('datetime64[ns]')), f, p, dict(df.attrs)
 
 
 def _panel_data(probe: str, trange: tuple, panels: list) -> tuple:
@@ -51,10 +56,16 @@ def _panel_data(probe: str, trange: tuple, panels: list) -> tuple:
             if it['inst'] in ('msc', 'efi'):
                 out[name] = _wave_power(it['inst'], it['product'], it['coord'], probe, trange)
             else:
-                out[name] = next(iter(load_product(it['inst'], it['product'], probe, trange, it['coord']).values()))
+                loaded = load_product(it['inst'], it['product'], probe, trange, it['coord'])
+                out[name] = loaded[_PANELS[name][3]] if len(_PANELS[name]) > 3 else next(iter(loaded.values()))
         except LOAD_ERRORS as e:
             errors.append(explained(e, name))
     return out, errors
+
+
+_L3_NOTE = ("Level 3: the pitch angle is that between the electrons and the magnetic field. The wave normal angle is that between the "
+            "direction of a wave and the field, and the ellipticity is −1 for left-handed, 0 for linear and +1 for right-handed "
+            "polarization; both are drawn only where the magnetic power is above the quiet level of MSC.")
 
 
 def render_overview(datasets: dict, info: dict, subsample_pts: int):
@@ -68,19 +79,21 @@ def render_overview(datasets: dict, info: dict, subsample_pts: int):
     probes = list(SPACECRAFT)
     probe = bar.segmented_control("Spacecraft", probes, default=info['probe'], key=widget_key(f"ov_probe_{info['probe']}_{trange[0]}"),
                                   format_func=craft, required=True, help="Either one, also if it is not loaded")
-    panels = bar.pills("Panels", list(_PANELS), selection_mode="multi", default=list(_PANELS), key=widget_key("ov_panels"))
+    panels = bar.pills("Panels", list(_PANELS), selection_mode="multi", default=_DEFAULT, key=widget_key("ov_panels"),
+                       help="Pitch angles, wave normal angle and ellipticity are level 3 data")
     if not panels:
         st.caption("Pick at least one panel")
         return
     panels = [p for p in _PANELS if p in panels]
-    with st.spinner("Loading the overview panels from CDAWeb"), timed("Overview", st.session_state.get("perf_telemetry", False)):
+    with st.spinner("Loading the overview panels"), timed("Overview", st.session_state.get("perf_telemetry", False)):
         data, errors = _panel_data(probe, trange, panels)
         marks = gyro_marks({'probe': probe, 'trange': trange})
     out, first_index = [], None
     for name in [p for p in panels if p in data]:
         d = data[name]
         if name in ("Magnetic Waves", "Electric Waves"):
-            times, freqs, power, unit = d
+            times, freqs, power, about = d
+            unit = about['unit']
             times, freqs, z = with_gaps(times, power.T, freqs)
             symbol = 'δB' if unit == 'nT' else 'δE'
             out.append({'kind': 'wavelet', 'times': times, 'freqs': freqs, 'power': z, 'coi': np.zeros(len(times)), 'marks': marks,
@@ -99,6 +112,7 @@ def render_overview(datasets: dict, info: dict, subsample_pts: int):
     if errors:
         show_problem("Some panels are missing", errors, st.warning)
         if st.button("Try Again", key="ov_again" + plot_suffix()):
+            forget_failures()
             st.rerun()
     if not out:
         return
@@ -115,4 +129,4 @@ def render_overview(datasets: dict, info: dict, subsample_pts: int):
                    "from the Earth to the spacecraft, which is mostly east or west, and ⊥1 completes the set. Waves: power of MSC "
                    "and EFI summed over their components, from windows of 0.5 s, divided by the response of the sensors. Outside "
                    "the regions of interest the wave sensors record 0.5 s about once a minute, drawn as thin lines from 12 Hz up. "
-                   "Some of these snapshots hold tens of nT already in the L2 files, which looks like interference.")
+                   "Snapshots that MSC flags as clipped at its limit are left out. " + _L3_NOTE)

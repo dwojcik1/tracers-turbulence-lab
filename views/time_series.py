@@ -8,7 +8,7 @@ from tracers_data import craft
 from ui.controls import control_row, page_head
 from ui.datasets import dataset_line, interval_title, probe_name, title_span, valid_datasets
 from ui.drawing import panel_time, panel_title, spectrogram_panel, subsampled
-from ui.messages import show_problem
+from ui.messages import show_notice, show_problem
 from ui.plot_pages import PAGE_TITLES
 from ui.plot_state import show_figure, show_notes, time_axis_choice, widget_key
 
@@ -38,6 +38,7 @@ def render_time_series_analysis(datasets: dict, info: dict, subsample_pts: int):
     if missing := st.session_state.get('load_warnings'):
         show_problem("Not everything was loaded", missing, st.warning)
     valid = valid_datasets(datasets)
+    show_notice(*valid.values())
     layout = "One Figure"
     if len(valid) > 1:
         names = list(valid)
@@ -71,8 +72,7 @@ def render_time_series_analysis(datasets: dict, info: dict, subsample_pts: int):
         probe = probe_name(df, info)
         if df.attrs.get('kind') == 'spectrogram':
             show_figure(plot_spectrogram(df, interval_title(probe, key, '', title_span(df))), f"spec_{key}")
-            st.caption(f"{len(df):,} spectra × {df.shape[1]} energy channels, color is log₁₀ energy flux "
-                       f"[{df.attrs.get('unit', '')}]. The PSD page treats each channel as a variable.")
+            st.caption(f"{dataset_line(key, df, info)}, {df.shape[1]} channels. The PSD page treats each channel as a variable.")
             continue
         coord = df.attrs.get('coord', '') if df.attrs.get('kind') == 'vector' else ''
         plot_df = subsampled(key, df, subsample_pts)

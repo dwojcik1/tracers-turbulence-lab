@@ -87,14 +87,26 @@ def _bin_time(df, max_cols: int):
     return df.index[::size][:len(binned)], binned
 
 
-def _energy_map(df, max_cols: int) -> tuple:
-    """(times, energies in rising order, log10 of the flux) of a spectrogram dataset."""
-    energies = np.asarray(df.attrs.get('energies') or np.arange(df.shape[1]), dtype=np.float64)
+def _channel_map(df, max_cols: int) -> tuple:
+    """(times, channels in rising order, values as drawn) of a spectrogram dataset: log10 of them on a logarithmic scale."""
+    channels = np.asarray(df.attrs['channels'], dtype=np.float64)
     times, values = _bin_time(df, max_cols)
-    with np.errstate(divide='ignore', invalid='ignore'):
-        z = np.log10(np.where(values > 0, values, np.nan)).T
-    order = np.argsort(energies)
-    return with_gaps(times, z[order], energies[order])
+    if df.attrs.get('log_values', True):
+        with np.errstate(divide='ignore', invalid='ignore'):
+            values = np.log10(np.where(values > 0, values, np.nan))
+    order = np.argsort(channels)
+    return with_gaps(times, values.T[order], channels[order])
+
+
+def _hover(df) -> str:
+    """Text for a point of a spectrogram."""
+    log = 'log₁₀ ' if df.attrs.get('log_values', True) else ''
+    return f"%{{x}}<br>%{{y:.3g}} {df.attrs['channel_unit']}<br>{log}{df.attrs['label']} %{{z:.2f}}<extra></extra>"
+
+
+def _color_ticks(lo: float, hi: float, log: bool) -> dict:
+    """Ticks of a color bar; figure_settings reads from meta that a scale is linear."""
+    return _decade_ticks(lo, hi) if log else {}
 
 
 def with_gaps(times, z, energies) -> tuple:
@@ -117,18 +129,20 @@ def _log_step(lo: float, hi: float):
 
 
 def plot_spectrogram(df, title: str = '', max_cols: int = 1500):
-    """Energy spectrogram: log10 of the flux, energy on a log axis."""
-    unit, energy_unit, label = (df.attrs.get(k, d) for k, d in (('unit', ''), ('energy_unit', 'eV'), ('label', 'Flux')))
-    times, energies, z = _energy_map(df, max_cols)
+    """A spectrogram: values in color against time and energy, frequency or pitch angle."""
+    a = df.attrs
+    log, log_channels = a.get('log_values', True), a.get('log_channels', True)
+    times, channels, z = _channel_map(df, max_cols)
     lo, hi = _heat_limits(z)
     fig = go.Figure(go.Heatmap(
-        x=times, y=energies, z=z, zmin=lo, zmax=hi, colorscale='Turbo', zsmooth=False, hoverongaps=False,
-        colorbar=dict(title=dict(text=unit, side='right', font=dict(size=14, color='black')), thickness=18,
-                      tickfont=dict(size=13, color='black'), outlinecolor='black', outlinewidth=1, **_decade_ticks(lo, hi)),
-        hovertemplate=f"%{{x}}<br>%{{y:.3g}} {energy_unit}<br>log₁₀ {label} %{{z:.2f}}<extra></extra>"))
-    lab_style(fig, height=520, xtitle="Epoch [UTC]", ytitle=f"Energy [{energy_unit}]", logy=True, title=title or label)
+        x=times, y=channels, z=z, zmin=lo, zmax=hi, colorscale='Turbo', zsmooth=False, hoverongaps=False, name=a['label'],
+        meta='log' if log else 'linear', hovertemplate=_hover(df),
+        colorbar=dict(title=dict(text=a.get('unit') or a['label'], side='right', font=dict(size=14, color='black')), thickness=18,
+                      tickfont=dict(size=13, color='black'), outlinecolor='black', outlinewidth=1, **_color_ticks(lo, hi, log))))
+    lab_style(fig, height=520, xtitle="Epoch [UTC]", ytitle=f"{a['channel_name']} [{a['channel_unit']}]", logy=log_channels,
+              title=title or a['label'])
     fig.update_xaxes(showgrid=False)
-    fig.update_yaxes(showgrid=False, dtick=_log_step(np.nanmin(energies), np.nanmax(energies)))
+    fig.update_yaxes(showgrid=False, dtick=_log_step(channels.min(), channels.max()) if log_channels else 45)
     return fig
 
 
@@ -219,7 +233,7 @@ def plot_stack(panels: List[Dict[str, Any]], title: str = '', max_cols: int = 15
     Each panel is a dict with 'ytitle' and either
       kind='lines': 'traces' = [(name, x, y, color)], optional 'log' and 'median', a dashed line whose value
                     is written beside the panel
-      kind='spectrogram': 'df' (energy columns, attrs energies), 'unit', 'energy_unit', 'label'
+      kind='spectrogram': 'df', with the attrs that tracers_data._spectrogram sets
       kind='wavelet': 'times', 'freqs', 'power', 'coi', 'unit', 'marks', 'normalize'
     time_axis: 'shared' (one UTC axis), 'elapsed' (one axis of time since each panel's 'start') or
     'separate' (its own UTC axis under every panel).
@@ -247,8 +261,8 @@ def plot_stack(panels: List[Dict[str, Any]], title: str = '', max_cols: int = 15
     heat = {}
     for i, panel in enumerate(panels):
         if panel['kind'] == 'spectrogram':
-            times, energies, z = _energy_map(panel['df'], max_cols)
-            heat[i] = dict(x=times, y=energies, z=z, lim=_heat_limits(z))
+            times, channels, z = _channel_map(panel['df'], max_cols)
+            heat[i] = dict(x=times, y=channels, z=z, lim=_heat_limits(z), log=panel['df'].attrs.get('log_values', True))
         elif panel['kind'] == 'wavelet':
             t, z, step = wavelet_z(panel['times'], panel['power'], panel.get('normalize', False), max_cols)
             heat[i] = dict(x=t, y=panel['freqs'], z=z, step=step, lim=_heat_limits(z, 2, 99.8))
@@ -263,16 +277,17 @@ def plot_stack(panels: List[Dict[str, Any]], title: str = '', max_cols: int = 15
             bar = dict(y=y_top - height / 2, len=height * 0.95, thickness=12,
                        title=dict(text=title_, side='right', font=dict(size=11, color='black')),
                        tickfont=dict(size=11, color='black'), outlinecolor='black', outlinewidth=1,
-                       **_decade_ticks(*h['lim']))
+                       **_color_ticks(*h['lim'], h.get('log', True)))
             x = place(h['x'], panel)
         if panel['kind'] == 'spectrogram':
             fig.add_trace(go.Heatmap(
                 x=x, y=h['y'], z=h['z'], zmin=h['lim'][0], zmax=h['lim'][1], colorscale='Turbo',
-                name=panel.get('label', ''), zsmooth=False, hoverongaps=False, showlegend=False, colorbar=bar,
-                hovertemplate=f"%{{x}}<br>%{{y:.3g}} {panel.get('energy_unit', '')}"
-                              f"<br>log₁₀ {panel.get('label', '')} %{{z:.2f}}<extra></extra>",
-            ), row=row, col=1)
-            fig.update_yaxes(type='log', dtick=_log_step(np.nanmin(h['y']), np.nanmax(h['y'])), row=row, col=1)
+                name=panel['df'].attrs['label'], zsmooth=False, hoverongaps=False, showlegend=False, colorbar=bar,
+                meta='log' if h['log'] else 'linear', hovertemplate=_hover(panel['df'])), row=row, col=1)
+            if panel['df'].attrs.get('log_channels', True):
+                fig.update_yaxes(type='log', dtick=_log_step(h['y'].min(), h['y'].max()), row=row, col=1)
+            else:
+                fig.update_yaxes(tickvals=[45, 90, 135], range=[0, 180], row=row, col=1)
         elif panel['kind'] == 'wavelet':
             _add_wavelet(fig, row, x, h['z'], h['y'], panel['coi'][::h['step']][:len(x)], h['lim'], bar,
                          panel.get('marks', ()), heights[i])

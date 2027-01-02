@@ -10,6 +10,7 @@ from ui.controls import control_row, lag_range, number_box, options_button, pick
 from ui.datasets import (button_name, col_name, column_symbol, dataset_line, is_magnitude, is_position,
                          line_datasets, variable_order, vector_components)
 from ui.drawing import on_uniform_grid
+from ui.messages import show_notice
 from ui.plot_state import details_area, plot_suffix, show_figure, show_notes, widget_key
 
 _TRENDS = {'Cubic': 3, 'Linear': 1, 'None': None}
@@ -37,6 +38,7 @@ def render_phase_analysis(datasets: dict, info: dict, subsample_pts: int):
     bar = control_row()
     key = pick_dataset(bar, keys, "phase_dataset")
     df = lines[key]
+    show_notice(df)
     order = variable_order(df)
     cols = bar.pills("Variables", order, selection_mode="multi", default=order, key=widget_key(f"phase_cols_{key}"),
                      format_func=lambda c: button_name(df, c))

@@ -18,6 +18,12 @@ def inventory_of_day(day: str) -> dict:
     return day_inventory(day)
 
 
+@st.cache_data(show_spinner=False, ttl=6 * 3600, max_entries=64)
+def waveforms_of_day(probe: str, day: str) -> list:
+    from tracers_data import wave_stretches
+    return wave_stretches(probe, day)
+
+
 @st.cache_data(show_spinner=False, ttl=6 * 3600, max_entries=4)
 def regions_of_interest(probe: str):
     from tracers_data import roi_list
@@ -26,21 +32,27 @@ def regions_of_interest(probe: str):
 
 @st.cache_data(show_spinner=False, ttl=6 * 3600, max_entries=64)
 def passes_of_day(probe: str, day: str):
-    """Regions of interest that start on a UTC day, with the magnetic place of the spacecraft in the middle."""
+    """Passes that start on a UTC day, planned or with waveforms: start, end and the magnetic place in the middle."""
     import numpy as np
     import pandas as pd
     from errors import LOAD_ERRORS
     from tracers_data import magnetic_place, orbit
-    roi = regions_of_interest(probe)
-    d0 = pd.Timestamp(day)
-    roi = roi[(roi['start'] >= d0) & (roi['start'] < d0 + pd.Timedelta(days=1))].reset_index(drop=True)
+    roi, d0 = regions_of_interest(probe), pd.Timestamp(day)
+    roi = roi[(roi['start'] >= d0) & (roi['start'] < d0 + pd.Timedelta(days=1))][['start', 'end']]
+    try:
+        more = [(a.floor('s'), b.ceil('s')) for a, b in waveforms_of_day(probe, day)
+                if not ((roi['start'] < b) & (roi['end'] > a)).any()]
+        roi = pd.concat([roi, pd.DataFrame(more, columns=['start', 'end'])]) if more else roi
+    except LOAD_ERRORS:              # the plan is useful without it
+        pass
+    roi = roi.sort_values('start').reset_index(drop=True)
     roi['mlat'] = roi['mlt'] = np.nan
     if len(roi):
         try:
             place = magnetic_place(orbit(probe, roi['start'].iloc[0], roi['end'].iloc[-1]))
-            middle = place.reindex(roi['start'] + (roi['end'] - roi['start']) / 2, method='nearest')
+            middle = place.reindex(roi['start'] + (roi['end'] - roi['start']) / 2, method='nearest', tolerance=pd.Timedelta(minutes=2))
             roi['mlat'], roi['mlt'] = middle['mlat'].to_numpy(), middle['mlt'].to_numpy()
-        except LOAD_ERRORS:          # the list is useful without the place
+        except LOAD_ERRORS:          # so is the list without the place
             pass
     return roi
 

@@ -103,10 +103,13 @@ def panel_title(key: str, coord: str, unit: str) -> str:
     return f"{name}{f' {coord}' if coord else ''}" + (f"<br>[{html_symbol(unit)}]" if unit else "")
 
 
+_CHANNEL_SYMBOL = {'Energy': 'E', 'Frequency': 'f', 'Pitch angle': 'α'}
+
+
 def spectrogram_panel(key, df):
-    return {'kind': 'spectrogram', 'df': df, 'unit': df.attrs.get('unit', ''), **panel_time(df),
-            'energy_unit': df.attrs.get('energy_unit', 'eV'), 'label': df.attrs.get('label', 'Flux'),
-            'ytitle': f"{_two_lines(key)}<br>E [{df.attrs.get('energy_unit', 'eV')}]"}
+    unit, name = df.attrs['channel_unit'], df.attrs['channel_name']
+    return {'kind': 'spectrogram', 'df': df, 'unit': df.attrs.get('unit') or df.attrs['label'], **panel_time(df),
+            'ytitle': f"{_two_lines(key)}<br>{_CHANNEL_SYMBOL[name]} [{unit}]"}
 
 
 def html_symbol(name: str) -> str:

@@ -12,7 +12,7 @@ OMNI_PAD_H = 2            # hours of solar wind shown either side of the interva
 
 @st.cache_data(show_spinner=False, ttl=6 * 3600, max_entries=32)
 def track(probe: str, start: str, end: str):
-    """Magnetic latitude, local time, altitude and L along the orbit."""
+    """Magnetic latitude, local time and altitude along the orbit."""
     import pandas as pd
     from tracers_data import magnetic_place, orbit
     place = magnetic_place(orbit(probe, start, end))

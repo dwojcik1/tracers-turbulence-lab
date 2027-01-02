@@ -7,6 +7,7 @@ import re
 import numpy as np
 import streamlit as st
 
+from sources import NAMES
 from tracers_data import INSTRUMENTS, craft, product_label
 
 _MAGNITUDES = ('bt', 'et', 'vt', 't')
@@ -18,7 +19,7 @@ def is_magnitude(df, col) -> bool:
 
 
 def is_position(df) -> bool:
-    return df.attrs.get('instrument') == 'ORBIT'
+    return df.attrs.get('inst') == 'orbit'
 
 
 def dataset_info(df, info: dict) -> dict:
@@ -68,11 +69,11 @@ def dataset_line(key, df, info) -> str:
     cadence = f"{1 / dt:.4g} samples/s" if dt and dt <= 1 else f"one sample every {dt:.3g} s"
     if instr == 'CDF':
         return f"{key} from {info.get('file', 'the uploaded file')}, {cadence}, {len(df):,} samples"
-    key = instr.lower()
-    product = product_label(key, df.attrs.get('product', '')) if key in INSTRUMENTS else ''
+    inst, where = df.attrs.get('inst'), df.attrs.get('source')
+    product = product_label(inst, df.attrs.get('product', '')) if inst in INSTRUMENTS else ''
     level = f"level {df.attrs['level']}" if df.attrs.get('level') else ''
     return ", ".join(x for x in (craft(probe), instr, product[:1].lower() + product[1:] if product[:3] != 'ROI' else product,
-                                 level, cadence, f"{len(df):,} samples") if x)
+                                 level, cadence, f"{len(df):,} samples", f"from {NAMES[where]}" if where else '') if x)
 
 
 def valid_datasets(datasets: dict) -> dict:

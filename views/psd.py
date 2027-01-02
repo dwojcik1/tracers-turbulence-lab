@@ -12,9 +12,9 @@ from physics import compute_psd_welch
 from session.field import SPACECRAFT_KMS, gyro_marks, marks_note, model_field
 from session.timing import timed
 from ui.controls import control_row, number_box, options_button, pick_dataset, pick_variable
-from ui.datasets import (dataset_info, dataset_line, interval_title, is_magnitude, is_position, probe_name, psd_unit,
+from ui.datasets import (cadence_of, dataset_info, dataset_line, interval_title, is_magnitude, is_position, probe_name, psd_unit,
                          title_span, valid_datasets, var_label, variable_order, vector_components)
-from ui.messages import show_problem
+from ui.messages import show_notice, show_problem
 from ui.plot_pages import beside_figure
 from ui.plot_state import current, details_area, plot_suffix, show_figure, show_notes, widget_key
 from ui.text import table_html
@@ -44,6 +44,15 @@ _SLOPES = {"−1, energy-containing": -1.0, "−3/2, Iroshnikov–Kraichnan": -1
 def _clean_spectrum(f: np.ndarray, p: np.ndarray):
     from physics import without_lines
     return without_lines(f, p)
+
+
+@st.cache_data(show_spinner=False, ttl=3600, max_entries=16)
+def _corr_freq(df, col):
+    """1/(2π τ_c), below which the fluctuations are not correlated any more; None when the interval is too short for it."""
+    from physics import correlation_time
+    x = df[vector_components(df) if col == "Trace" else [col]].to_numpy(dtype=np.float64)
+    tau = correlation_time(x, cadence_of(df))
+    return 1.0 / (2 * np.pi * tau) if np.isfinite(tau) and tau > 0 else None
 
 
 def _manual_ranges(place, f, p, lo: float, hi: float, name: str) -> list:
@@ -76,6 +85,7 @@ def render_psd_analysis(datasets: dict, info: dict, subsample_pts: int):
     bar = control_row()
     key = pick_dataset(bar, keys, "psd_dataset")
     df = valid[key]
+    show_notice(df)
     info = dataset_info(df, info)
     col = pick_variable(bar, df, "psd_col", variable_order(df, "Trace"), len(keys))
     try:
@@ -141,7 +151,8 @@ def render_psd_analysis(datasets: dict, info: dict, subsample_pts: int):
             show_problem("This slope was not found", e, st.info)
     with options_button(row):
         mark = st.checkbox("Gyrofrequencies and Noise", value=True, key=widget_key("pp_mark"),
-                           help="Gyrofrequencies of O⁺, He⁺ and H⁺ and the quiet level of the instrument")
+                           help="Gyrofrequencies of O⁺, He⁺ and H⁺, the quiet level of the instrument and, for MAG, 1/2πτ_c with the "
+                                "correlation time τ_c")
         refs = st.checkbox("Reference Slopes", key=widget_key("psd_refs"), help="−5/3 and −8/3 guide lines")
 
     fits = []
@@ -156,6 +167,8 @@ def render_psd_analysis(datasets: dict, info: dict, subsample_pts: int):
         fit['name'] = f"Slope near {target.split(',')[0]}" if target and target != "Other" else "Fit" if target else \
             f"Range {i + 1}"
     scales = marks if mark else []
+    if mark and instrument in ('MAG', 'MAGIC') and (f_corr := _corr_freq(df, col)) and f_corr > f[0]:
+        scales = [('1/2πτ<sub>c</sub>', f_corr)] + scales
     probe = probe_name(df, info)
     coord = df.attrs.get('coord', '') if df.attrs.get('kind') == 'vector' and not is_magnitude(df, col) else ''
     title = interval_title(probe, f"{instrument or key} {var_label(df, col)}", coord, title_span(df))
@@ -192,14 +205,11 @@ def _psd_details(key, df, info, marks, psd, fits, limits, lines: int):
         st.caption(f"The spacecraft moves at {SPACECRAFT_KMS} km/s, faster than most of the plasma drifts here. A structure at "
                    f"rest that it crosses appears at f = {SPACECRAFT_KMS} km/s / λ: 1 Hz means {SPACECRAFT_KMS} km. Waves do not "
                    "follow this rule, and a spectrum alone does not tell the two apart.")
-    if df.attrs.get('instrument') == 'MAGIC':
-        st.warning("MAGIC has strong tones at the spin frequency (0.17 Hz) and its harmonics. Do not read slopes from this "
-                   "spectrum without checking them against MAG.")
     coord = df.attrs.get('coord', '') if df.attrs.get('kind') == 'vector' else ''
     st.caption(f"{dataset_line(key, df, info)}{f', {coord}' if coord else ''}")
     sensor = {'MAG': " MAG: a tone at the spin frequency, 0.17 Hz, remains in some intervals.",
-              'MSC': " MSC: divided by the response of the sensor in the L2 files. Between 3 and 7 Hz it gives 1.0 to 1.5 times the power of "
-                     "MAG in three active passes; below 3 Hz the sensor is too insensitive and the data are filtered out.",
+              'MSC': " MSC: divided by the response of the sensor in the L2 files. Between 3 and 7 Hz it gives 0.9 to 1.5 times the power of "
+                     "MAG in four passes; below 3 Hz the sensor is too insensitive and the data are filtered out.",
               'EFI': " EFI: divided by the response of the sensor in the L2 files, filtered below 8 Hz. The axes turn with "
                      "the spacecraft, so the sum of both components is the better choice."}.get(df.attrs.get('instrument'), "")
     show_notes(f"Welch (1967) method: Hann window, {psd.nperseg:,}-sample segments overlapping by half, "

@@ -65,6 +65,8 @@ def view_mission_modal():
                 <tr><td>ACE</td><td>Electrons, 20 eV to 13.5 keV</td><td>50 ms in the ROI</td><td>{link('ace')}</td></tr>
                 <tr><td>ACI</td><td>Ions, 8 eV to 20 keV</td><td>0.3 s in the ROI</td><td>{link('aci')}</td></tr>
                 <tr><td>MAGIC</td><td>DC magnetic field, technology test</td><td>16 /s, TRACERS 2 only</td><td>{link('magic')}</td></tr>
+                <tr><td>ACE level 3</td><td>Electrons by pitch angle, from ACE and MAG</td><td>50 ms in the ROI</td><td>{link('ace')}</td></tr>
+                <tr><td>WNA level 3</td><td>Wave normal angle, polarization, Poynting flux</td><td>20 Hz to 1 kHz, TRACERS 2 only</td><td>{link('msc')}</td></tr>
             </tbody>
         </table>
     </div>

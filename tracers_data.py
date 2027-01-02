@@ -1,10 +1,8 @@
 """
-tracers_data.py - TRACERS data from CDAWeb
+tracers_data.py - TRACERS data as DataFrames
 
-The products the pages use, and a loader that turns them into DataFrames on a UTC index. A day of TRACERS data is 20 to
-460 MB per instrument, so the app never downloads daily files: the web service of CDAWeb cuts the variables and the
-time range out of them and sends only that. Positions come from SSCWeb and the planned regions of interest (ROI), the
-passes through the cusp with high data rates, from the TRACERS portal of the University of Iowa.
+The instruments with their products, and a loader that turns what sources.py finds into DataFrames on a UTC index. Also
+the passes of a day, positions, the solar wind and uploaded files.
 """
 
 import hashlib
@@ -21,26 +19,31 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-from errors import DamagedFile, DataError, NoData, Unreachable, explained
+import sources
+from errors import DamagedFile, DataError, NoData, Unreachable
+from sources import Archive
 
 log = logging.getLogger(__name__)
 
-CACHE_DIR = os.environ.get('TRACERS_DATA_DIR') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '.cache')
-EXAMPLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'example')     # CDAWeb files of one pass
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+CACHE_DIR = os.environ.get('TRACERS_DATA_DIR') or os.path.join(APP_DIR, '.cache')
+EXAMPLE_DIR = os.path.join(APP_DIR, 'assets', 'example')     # one pass that comes with the app
 CACHE_BYTES = 2_000_000_000      # downloads kept on disk; the oldest are deleted beyond it
 MISSION_START = date(2025, 8, 4)        # first public data
 R_E_KM = 6371.2
 
-CDAWEB_REST = "https://cdaweb.gsfc.nasa.gov/WS/cdasr/1/dataviews/sp_phys/datasets"
-SSCWEB_REST = "https://sscweb.gsfc.nasa.gov/WS/sscr/2/locations"
-ROI_LIST = "https://tracers-portal.physics.uiowa.edu/ancillary/TS{0}/events/roi_intervals/ts{0}_roi-list.csv"
+SSCWEB = "https://sscweb.gsfc.nasa.gov/WS/sscr/2/locations"
+ROI_LIST = sources.IOWA + "/ancillary/TS{0}/events/roi_intervals/ts{0}_roi-list.csv"
 
 SPACECRAFT = {'1': 'TRACERS 1', '2': 'TRACERS 2'}
+LEVELS = {'L2': "Level 2, calibrated", 'L3': "Level 3, derived"}
 COORDS = {
     'fac': 'FAC (field-aligned)', 'sm': 'SM (solar magnetic)', 'geo': 'GEO (geographic)', 'gei': 'GEI J2000 (inertial)',
     'nec': 'NEC (north, east, center)', 'tscs': 'TSCS (spinning spacecraft)',
 }
-WAVEFORM_HZ = 2048.0
+WAVEFORM_HZ, PACKET = 2048.0, 1024          # MSC and EFI send packets of 0.5 s
+PACKET_DELAY_NS = 77_000                    # from the time of a packet to its first sample, the same for both
+CLIPPED = 32                                # bit of the MSC flag: signal at the limit of the sensor
 
 
 @dataclass(frozen=True)
@@ -51,27 +54,57 @@ class Instrument:
     coords: dict                     # product -> coordinate systems, the first is the default
     hz: float                        # samples per second, for the size check
     max_hours: float                 # longest interval of one product
+    archive: Archive = None          # daily files at SPDF and Iowa
     dataset: str = ''                # CDAWeb dataset without the spacecraft, 'L2_MSC_BAC'
     craft: tuple = ('1', '2')
     duty: float = 1.0                # part of an orbit with data at the full rate
+    level: str = 'L2'
+    notice: str = ''                 # what to know before using it, one line
 
 
+_DAY = 'L2/TS{p}/{d:%Y/%m/%d}'
 _WAVES = {'roi': 'ROI waveform', 'all': 'ROI waveform and back-orbit snapshots'}
+_FIELD = {'db': 'Perturbation δB, IGRF removed', 'b': 'Full field B'}
 INSTRUMENTS = {
-    'mag': Instrument('MAG', 'Fluxgate magnetometer', {'db': 'Perturbation δB, IGRF removed', 'b': 'Full field B'},
-                      {'db': ('fac', 'sm', 'geo', 'gei'), 'b': ('geo', 'gei')}, 16, 72, 'L2_MAG_BDC-16SPS', ('2',)),
-    'msc': Instrument('MSC', 'Search-coil magnetometer', _WAVES, {'roi': ('fac', 'tscs'), 'all': ('fac', 'tscs')},
-                      WAVEFORM_HZ, 6, 'L2_MSC_BAC', duty=0.12),
-    'efi': Instrument('EFI', 'AC electric field', _WAVES, {'roi': ('tscs',), 'all': ('tscs',)}, WAVEFORM_HZ, 6,
-                      'L2_EFI_EAC', duty=0.12),
-    'ace': Instrument('ACE', 'Cusp electrons, energy spectra', {'flux': 'Energy flux, mean over directions'},
-                      {'flux': ('',)}, 20, 4, 'L2_ACE_DEF', duty=0.12),
-    'aci': Instrument('ACI', 'Cusp ions, energy spectra', {'flux': 'Energy flux, mean over directions'},
-                      {'flux': ('',)}, 3.2, 24, 'L2_ACI_IPD', duty=0.12),
-    'magic': Instrument('MAGIC', 'Technology demonstration magnetometer',
-                        {'db': 'Perturbation δB, IGRF removed', 'b': 'Full field B'},
-                        {'db': ('fac', 'nec'), 'b': ('nec', 'gei')}, 16, 72, 'L2_MAGIC_BDC-16SPS', ('2',)),
+    'mag': Instrument(
+        'MAG', 'Fluxgate magnetometer', _FIELD, {'db': ('fac', 'sm', 'geo', 'gei'), 'b': ('geo', 'gei')}, 16, 72,
+        Archive('mag/l2/bdc-16sps', 'l2_mag_bdc-16sps', _DAY), 'L2_MAG_BDC-16SPS', ('2',),
+        notice="preliminary calibration; a tone at the 6 s spin period remains in some intervals"),
+    'msc': Instrument(
+        'MSC', 'Search-coil magnetometer', _WAVES, {'roi': ('fac', 'tscs'), 'all': ('fac', 'tscs')}, WAVEFORM_HZ, 6,
+        Archive('msc_searchcoil/l2/bac', 'l2_msc_bac', _DAY), 'L2_MSC_BAC', duty=0.12,
+        notice="valid from 3 Hz up; 0.9 to 1.5 times the power of MAG between 3 and 7 Hz"),
+    'efi': Instrument(
+        'EFI', 'AC electric field', _WAVES, {'roi': ('tscs',), 'all': ('tscs',)}, WAVEFORM_HZ, 6,
+        Archive('efi/l2/eac', 'l2_efi_eac', _DAY), 'L2_EFI_EAC', duty=0.12,
+        notice="valid from 8 Hz up; two components in the spin plane that turn with the spacecraft"),
+    'ace': Instrument(
+        'ACE', 'Cusp electrons, energy spectra', {'flux': 'Energy flux, mean over directions'}, {'flux': ('',)}, 20, 4,
+        Archive('ace_cusp-electrons/l2/def_diff-en-flux', 'l2_ace_def', _DAY), 'L2_ACE_DEF', duty=0.12,
+        notice="below about 200 eV the spacecraft hides a part of the view in some months"),
+    'aci': Instrument(
+        'ACI', 'Cusp ions, energy spectra', {'flux': 'Energy flux, mean over directions'}, {'flux': ('',)}, 3.2, 24,
+        Archive('aci_cusp-ions/l2/ipd_ion-dist', 'l2_aci_ipd', _DAY), 'L2_ACI_IPD', duty=0.12,
+        notice="absolute flux uncertain by a factor of 2 or more; settings changed until 15 January 2026"),
+    'magic': Instrument(
+        'MAGIC', 'Technology demonstration magnetometer', _FIELD, {'db': ('fac', 'nec'), 'b': ('nec', 'gei')}, 16, 72,
+        Archive('magic/l2/bdc-16sps', 'l2_magic_bdc-16sps', 'MAGIC/TS{p}/L2/{d:%Y/%m}'), 'L2_MAGIC_BDC-16SPS', ('2',),
+        notice="strong spin tones, and hundreds of nT away from MAG: not for weak fluctuations or slopes"),
     'orbit': Instrument('ORBIT', 'Spacecraft position', {'pos': 'Position, 1 min'}, {'pos': ('geo', 'sm')}, 1 / 60, 168),
+    'pad': Instrument(
+        'ACE', 'Cusp electrons, pitch angles',
+        {'ranges': 'Energy spectra in three ranges of pitch angle', 'angles': 'Pitch-angle distribution in two energy bands'},
+        {'ranges': ('',), 'angles': ('',)}, 20, 2,
+        Archive('ace_cusp-electrons/l3/def_pitch-angle-dist', 'l3_ace_pitch-angle-dist', 'L3/TS{p}/{d:%Y/%m/%d}'),
+        'L3_ACE_PITCH-ANGLE-DIST', duty=0.12, level='L3',
+        notice="below about 200 eV the spacecraft hides a part of the view in some months"),
+    'wna': Instrument(
+        'WNA', 'Wave analysis of MSC and EFI',
+        {'power': 'Power of δB⊥, δB∥ and δE', 'polarization': 'Wave normal angle, ellipticity and planarity',
+         'poynting': 'Poynting flux, size and direction'},
+        {'power': ('',), 'polarization': ('',), 'poynting': ('',)}, 11, 6,
+        Archive('msc-efi/l3/wave_normal_angle', r'l3_wna_\w+?'), craft=('2',), duty=0.12, level='L3',
+        notice="preliminary files, version 0; directions mean little where the planarity is low"),
 }
 
 
@@ -86,15 +119,15 @@ def product_label(inst: str, product: str) -> str:
 
 def coordinates(inst: str, product: str, probes) -> tuple:
     """Coordinate systems with data for all of these spacecraft, the first is the default. The MSC files of TRACERS 1 hold no
-    field-aligned data: its attitude is not public (every file checked up to September 2026)."""
+    field-aligned data: its attitude is not public."""
     coords = INSTRUMENTS[inst].coords[product]
     return tuple(c for c in coords if c != 'fac') if inst == 'msc' and '1' in probes else coords
 
 
 def spec_label(spec: dict) -> str:
     """'MAG perturbation δB' for a load-list entry."""
-    label = product_label(spec['inst'], spec['product']).split(',')[0]
-    return f"{INSTRUMENTS[spec['inst']].short} {label if label.startswith('ROI') else label[0].lower() + label[1:]}"
+    inst, label = INSTRUMENTS[spec['inst']], product_label(spec['inst'], spec['product']).split(',')[0]
+    return f"{inst.short}{' L3' if inst.level == 'L3' else ''} {label if label.startswith('ROI') else label[0].lower() + label[1:]}"
 
 
 def expected_samples(spec: dict, seconds: float) -> float:
@@ -184,98 +217,79 @@ def _cached_days(folder: str, name: str, start, end, fetch, changes_for_days: in
     return out
 
 
-# CDAWeb
-
-def dataset_id(inst: str, probe: str) -> str:
-    return f"TS{probe}_{INSTRUMENTS[inst].dataset}"
-
+# Download
 
 def _variables(inst: str, product: str, probe: str, coord: str) -> tuple:
-    """Variables to ask CDAWeb for; the first one holds the data."""
-    pre = f"ts{probe}_l2"
+    """(time axis, variables at CDAWeb, more variables of the daily files)."""
+    pre, pre3 = f"ts{probe}_l2", f"ts{probe}_l3"
     frame = {'gei': 'gei2000'}.get(coord, coord)
-    return {'mag': lambda: (f"{pre}_mag_16sps_{frame}_{'deltab' if product == 'db' else 'b'}",),
-            'magic': lambda: (f"{pre}_magic_{'gei2000' if coord == 'gei' else 'ts2_nec'}_bdc", f"{pre}_magic_b_flag_qual"),
-            'msc': lambda: (f"{pre}_bac_{coord}",), 'efi': lambda: (f"{pre}_eac_TSCS",),
-            'ace': lambda: (f"{pre}_ace_def",), 'aci': lambda: (f"{pre}_aci_tscs_def",)}[inst]()
+    if inst == 'mag':
+        return f"{pre}_mag_16sps_epoch", (f"{pre}_mag_16sps_{frame}_{'deltab' if product == 'db' else 'b'}",), ()
+    if inst == 'magic':
+        return 'Epoch', (f"{pre}_magic_{'gei2000' if coord == 'gei' else 'ts2_nec'}_bdc", f"{pre}_magic_b_flag_qual"), ()
+    if inst == 'msc':
+        return 'Epoch', (f"{pre}_bac_{coord}",), ('EpochOffset', 'flags')
+    if inst == 'efi':
+        return f"{pre}_eac_packet_start", (f"{pre}_eac_TSCS",), ()
+    if inst in ('ace', 'aci'):
+        return 'Epoch', (f"{pre}_{'ace_def' if inst == 'ace' else 'aci_tscs_def'}",), (f"{pre}_{inst}_energy",)
+    if inst == 'pad':
+        return 'Epoch', (f"{pre3}_ace_pitch_def",), (f"{pre3}_ace_energy", f"{pre3}_ace_pitch_angle")
+    names = {'power': ('bsumperp', 'b3', 'esum1_2'), 'polarization': ('thsvd', 'ellsvd', 'plansvd', 'bsum'),
+             'poynting': ('poyf1_2', 'thpoyf1_2', 'bsum')}[product]
+    return 'Epoch', tuple(f"{pre3}_wna_{n}" for n in names), ('Frequency',)
 
 
-def _request_path(dataset: str, variables: tuple, t0: pd.Timestamp, t1: pd.Timestamp) -> str:
-    """Where the answer to a request is kept: in the cache, or with the app for the first example event, which therefore
-    opens at once and also while CDAWeb is down."""
-    key = hashlib.sha1("|".join((dataset, *variables, str(t0), str(t1))).encode()).hexdigest()[:16]
-    name = f"{dataset}_{t0:%Y%m%dT%H%M%S}_{key}.cdf"
+def _data_path(inst: str, product: str, probe: str, coord: str, trange) -> str:
+    """Where a download is kept: in the cache, or with the app for the first example event, which therefore opens at
+    once and also without a network."""
+    variables = _variables(inst, product, probe, coord)[1]
+    key = hashlib.sha1("|".join((inst, probe, *variables, *map(str, trange))).encode()).hexdigest()[:16]
+    name = f"ts{probe}_{inst}_{pd.Timestamp(trange[0]):%Y%m%dT%H%M%S}_{key}.npz"
     example = os.path.join(EXAMPLE_DIR, name)
-    return example if os.path.exists(example) else _cache_path('cdaweb', name)
+    return example if os.path.exists(example) else _cache_path('data', name)
 
 
 def on_disk(item: dict) -> bool:
     """Is this product on the server of the app already?"""
-    if item['inst'] == 'orbit':
-        return True                  # a second or two
-    t0, t1 = (pd.Timestamp(t) for t in item['trange'])
-    variables = _variables(item['inst'], item['product'], item['probe'], item['coord'])
-    return os.path.exists(_request_path(dataset_id(item['inst'], item['probe']), variables, t0, t1))
+    return item['inst'] == 'orbit' or os.path.exists(_data_path(*(item[k] for k in ('inst', 'product', 'probe', 'coord', 'trange'))))
 
 
-_down_until = 0.0          # after a failed connection CDAWeb is not asked again before this time
+def _download(inst: str, product: str, probe: str, coord: str, t0: pd.Timestamp, t1: pd.Timestamp) -> dict:
+    """The variables of a product from the first source that has them."""
+    spec = INSTRUMENTS[inst]
+    axis, variables, more = _variables(inst, product, probe, coord)
+    whole = {'per_record': {variables[0]: PACKET}} if inst == 'efi' else {}
+    if inst in ('msc', 'efi'):               # the ends are lost in the correction for the sensor, and a packet lasts 0.5 s
+        from physics import edge_seconds
+        margin = pd.Timedelta(seconds=edge_seconds(spec.short) + 0.5)
+        t0, t1 = t0 - margin, t1 + margin
+    archives = [(w, lambda w=w: sources.from_archive(w, spec.archive, probe, axis, variables + more, t0, t1, **whole))
+                for w in ('iowa', 'spdf') if w == 'spdf' or spec.archive.iowa]
+    service = [('cdaweb', lambda: sources.from_cdaweb(f"TS{probe}_{spec.dataset}", variables, t0, t1))] if spec.dataset else []
+    where, data = sources.first_answer(archives + service)
+    return data | {'source': np.array(where)}
 
 
-def _get(url: str, timeout: tuple, again: bool = False, **kwargs):
-    """A GET from CDAWeb. When it cannot be reached, requests in the next half minute fail at once, so that a list of
-    products does not wait for one timeout after another."""
-    import requests
-    global _down_until
-    if time.monotonic() < _down_until and not again:
-        raise Unreachable("CDAWeb could not be reached")
-    try:
-        return requests.get(url, timeout=timeout, **kwargs)
-    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
-        _down_until = time.monotonic() + 30
-        raise Unreachable("CDAWeb could not be reached") from e
-
-
-def _ask_cdaweb(dataset: str, variables: tuple, t0: pd.Timestamp, t1: pd.Timestamp) -> bytes:
-    """The CDF file CDAWeb makes of these variables and times. Raises NoData when there is nothing."""
-    import requests
-    a, b = (t.strftime('%Y%m%dT%H%M%SZ') for t in (t0.floor('s'), t1.ceil('s')))
-    url = f"{CDAWEB_REST}/{dataset}/data/{a},{b}/{','.join(variables)}"
-    for attempt in range(2):
-        try:
-            r = _get(url, (8, 120), again=attempt > 0, params={'format': 'cdf'}, headers={'Accept': 'application/json'})
-            if r.status_code == 404:          # CDAWeb answers 404 for a range with no data
-                raise NoData(f"CDAWeb has no {dataset} data in this interval")
-            r.raise_for_status()
-            files = [f['Name'] for f in r.json().get('FileDescription') or [] if f.get('Name')]
-            if not files:
-                raise NoData(f"CDAWeb has no {dataset} data in this interval")
-            answer = _get(files[0], (8, 120))
-            answer.raise_for_status()
-            return answer.content
-        except Unreachable as e:
-            if attempt or not e.__cause__:          # no cause: not even tried, because it was down a moment ago
-                raise
-            time.sleep(2)
-        except requests.exceptions.RequestException as e:
-            busy = isinstance(e, requests.exceptions.HTTPError) and e.response.status_code in (429, 500, 502, 503, 504)
-            if attempt or not busy:
-                raise explained(e, "CDAWeb") from e
-            time.sleep(3)
-
-
-def fetch(inst: str, product: str, probe: str, coord: str, trange) -> str:
-    """Path of the CDF file with one product over an interval, downloaded unless it is on disk."""
-    t0, t1 = pd.Timestamp(trange[0]), pd.Timestamp(trange[1])
-    dataset, variables = dataset_id(inst, probe), _variables(inst, product, probe, coord)
-    path = _request_path(dataset, variables, t0, t1)
-    if path.startswith(EXAMPLE_DIR):
-        return path
+def fetch(inst: str, product: str, probe: str, coord: str, trange) -> dict:
+    """Variables of one product over an interval, from the disk when they are there."""
+    path = _data_path(inst, product, probe, coord, trange)
     if os.path.exists(path):
-        os.utime(path)           # the cache deletes the files used longest ago
-    else:
-        _write(path, _ask_cdaweb(dataset, variables, t0, t1))
-        _trim_cache('cdaweb')
-    return path
+        try:
+            data = sources.unpacked(path)
+            if not path.startswith(EXAMPLE_DIR):
+                os.utime(path)           # the cache deletes the files used longest ago
+            return data
+        except Exception:      # a damaged file: numpy and zipfile raise many kinds of errors
+            log.warning("Damaged cache file: %s", path, exc_info=True)
+    try:
+        data = _download(inst, product, probe, coord, pd.Timestamp(trange[0]), pd.Timestamp(trange[1]))
+    except NoData as e:
+        asked = "SPDF" if not INSTRUMENTS[inst].archive.iowa else "the TRACERS portal in Iowa or at SPDF"
+        raise NoData(f"no {INSTRUMENTS[inst].short} data of {craft(probe)} in this interval at {asked}") from e
+    _write(_cache_path('data', os.path.basename(path)), sources.packed(data))
+    _trim_cache('data')
+    return data
 
 
 def prefetch(items: list):
@@ -287,8 +301,7 @@ def prefetch(items: list):
             fetch(it['inst'], it['product'], it['probe'], it['coord'], it['trange'])
         except (DataError, OSError) as e:
             log.info("Not fetched ahead: %s", e)
-    wanted = [it for it in items if it['inst'] != 'orbit' and it['probe'] in INSTRUMENTS[it['inst']].craft
-              and not on_disk(it)]
+    wanted = [it for it in items if it['inst'] != 'orbit' and it['probe'] in INSTRUMENTS[it['inst']].craft and not on_disk(it)]
     if len(wanted) > 1:
         with ThreadPoolExecutor(3) as pool:
             list(pool.map(one, wanted))
@@ -304,8 +317,8 @@ def _epoch(tt2000) -> np.ndarray:
     return first + (t - t[0])
 
 
-def _values(cdf, name: str, dtype=np.float64) -> np.ndarray:
-    v = np.asarray(cdf.varget(name), dtype=dtype)
+def _values(array, dtype=np.float64) -> np.ndarray:
+    v = np.array(array, dtype=dtype)
     v[np.abs(v) > 1e30] = np.nan
     return v
 
@@ -332,62 +345,138 @@ def stretches(t: np.ndarray, dt: float) -> list:
     return list(zip(np.r_[0, cut].tolist(), np.r_[cut, len(t)].tolist()))
 
 
+def _index(t: np.ndarray) -> pd.DatetimeIndex:
+    return pd.DatetimeIndex(t.astype('datetime64[ns]'), name='time')
+
+
 def _vector_frame(t: np.ndarray, y: np.ndarray, sym: str) -> pd.DataFrame:
-    names = [f"{sym}{c}" for c in 'xyz'[:y.shape[1]]]
-    df = pd.DataFrame(y, index=pd.DatetimeIndex(t.astype('datetime64[ns]'), name='time'), columns=names)
+    df = pd.DataFrame(y, index=_index(t), columns=[f"{sym}{c}" for c in 'xyz'[:y.shape[1]]])
     df[f"{sym}t"] = np.sqrt((y ** 2).sum(axis=1))
     return df
 
 
-def _waveform(cdf, name: str, product: str, trange, short: str) -> tuple:
-    """(times, values) of MSC or EFI, divided by the response of the sensor."""
-    from physics import remove_response
+def _waveform(data: dict, axis: str, name: str, product: str, trange, short: str) -> tuple:
+    """(times, values, clipped packets in them) of MSC or EFI, divided by the response of the sensor.
+
+    Clipped packets of a pass stay: few samples in them are cut off, and they hold the strongest fluctuations, without
+    which the power can be three times too low. A clipped back-orbit snapshot is left out, since nothing around it tells
+    whether it is a signal."""
+    from physics import edge_seconds, remove_response
     dt = 1 / WAVEFORM_HZ
-    t, y = _epoch(cdf.varget('Epoch')), _values(cdf, name)
-    if y.ndim == 3:                  # MSC: packets of 1024 samples with one time each
-        t = (t[:, None] + np.atleast_1d(np.squeeze(cdf.varget('EpochOffset'))).astype(np.int64)[None, :]).ravel()
+    y, clipped = _values(data[name]), np.empty(0, dtype=np.int64)
+    if axis in data:                 # one time for each packet
+        t = _epoch(data[axis])
+        y = y.reshape(len(t), PACKET, -1)
+        if 'flags' in data:
+            clipped = t[(np.asarray(data['flags']).ravel().astype(int) & CLIPPED) > 0] + PACKET_DELAY_NS
+        t = (t[:, None] + PACKET_DELAY_NS + (np.arange(PACKET) * 1e9 / WAVEFORM_HZ).astype(np.int64)).ravel()
         y = y.reshape(-1, y.shape[2])
+    else:                            # CDAWeb gives EFI a time for each sample
+        t = _epoch(data['Epoch'])
     t, y = _steady(t, y, dt)
     bad = ~np.isfinite(y).all(axis=1)
     if bad.all():
         raise NoData(f"{short} has no data in this frame here: the attitude of the spacecraft is not final yet",
                      "Choose the TSCS frame, which does not need it.")
-    t, y = t[~bad], y[~bad]
     shortest = 2.0 if product == 'roi' else 0.4              # back-orbit snapshots last 0.5 s
-    t, y = _clip(t, y, trange, f"{short} data")
+    t, y = t[~bad], y[~bad]
+    _clip(t, y, trange, f"{short} data")                     # is there any in the interval
     parts = [(a, b) for a, b in stretches(t, dt) if (b - a) * dt >= shortest]
     if not parts:
         raise NoData(f"{short} has only back-orbit snapshots of 0.5 s in this interval",
-                     "Pick a region of interest (ROI) from the list, where the waveform has no gaps.")
-    corrected = [remove_response(y[a:b], dt, short) for a, b in parts]
-    return np.concatenate([t[a:b] for a, b in parts]), np.concatenate(corrected).astype(np.float32)
+                     "Pick a pass from the list on the Load Data page, where the waveform has no gaps.")
+    edge, times, values = int(edge_seconds(short) / dt), [], []
+    for a, b in parts:
+        snapshot = b - a <= 4 * edge
+        if snapshot and ((clipped >= t[a]) & (clipped <= t[b - 1])).any():
+            continue
+        corrected = remove_response(y[a:b], dt, short)
+        cut = 0 if snapshot else edge                        # a snapshot is too short to lose its ends
+        times.append(t[a + cut:b - cut])
+        values.append(corrected[cut:b - a - cut])
+    if not times:
+        raise NoData(f"every {short} snapshot of this interval is clipped at the limit of the sensor")
+    t, y = _clip(np.concatenate(times), np.concatenate(values).astype(np.float32), trange, f"{short} data")
+    inside = np.searchsorted(t, clipped + 1_000_000) > np.searchsorted(t, clipped - 1_000_000)
+    return t, y, int(inside.sum())
 
 
-def _spectra(cdf, flux: str, energy: str, trange, short: str) -> pd.DataFrame:
-    """Energy spectra, averaged over the look directions that have data."""
-    import warnings
-    t, y = _epoch(cdf.varget('Epoch')), _values(cdf, flux, np.float32)
-    with warnings.catch_warnings():
-        warnings.simplefilter('ignore', RuntimeWarning)          # an empty spectrum gives NaN
-        y = np.nanmean(y, axis=2)
-    t, y = _clip(*_steady(t, y, 0.001), trange, f"{short} spectra")
-    energies = np.squeeze(_values(cdf, energy))
-    if energies.ndim > 1:
-        energies = np.nanmedian(energies, axis=tuple(k for k in range(energies.ndim) if energies.shape[k] != y.shape[1]))
-    ok = np.isfinite(energies) & (energies > 0) & np.isfinite(y).any(axis=0)
-    order = np.nonzero(ok)[0][np.argsort(energies[ok])]
-    df = pd.DataFrame(y[:, order], index=pd.DatetimeIndex(t.astype('datetime64[ns]'), name='time'),
-                      columns=[f"{e:.4g} eV" for e in energies[order]])
-    df = df.loc[:, ~df.columns.duplicated()]
-    df.attrs.update(kind='spectrogram', label='Energy flux', unit='eV/(cm² s sr eV)', energy_unit='eV',
-                    energies=[float(e) for e in energies[order]][:df.shape[1]])
+def _spectrogram(t: np.ndarray, y: np.ndarray, channels: np.ndarray, label: str, unit: str, name: str = 'Energy',
+                 channel_unit: str = 'eV', log_channels: bool = True, log_values: bool = True) -> pd.DataFrame:
+    """Values against time and a channel: energy, frequency or pitch angle."""
+    ok = np.isfinite(channels) & (channels > 0) & np.isfinite(y).any(axis=0)
+    order = np.nonzero(ok)[0][np.argsort(channels[ok])]
+    df = pd.DataFrame(y[:, order], index=_index(t), columns=[f"{c:.4g} {channel_unit}" for c in channels[order]])
+    df.attrs.update(kind='spectrogram', label=label, unit=unit, channels=[float(c) for c in channels[order]], channel_name=name,
+                    channel_unit=channel_unit, log_channels=log_channels, log_values=log_values)
     return df
 
 
-def _magic(cdf, names: tuple, product: str, coord: str, probe: str, trange) -> tuple:
+_FLUX = ('Energy flux', 'eV/(cm² s sr eV)')
+
+
+def _mean(y: np.ndarray, axis: int, weights: np.ndarray = None) -> np.ndarray:
+    """Mean over the directions that have data."""
+    w = np.ones(y.shape[axis]) if weights is None else weights
+    w = w.reshape([-1 if k == axis else 1 for k in range(y.ndim)])
+    good = np.isfinite(y)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return np.where(good, y * w, 0).sum(axis=axis) / np.where(good, w, 0).sum(axis=axis)
+
+
+def _spectra(data: dict, flux: str, energy: str, trange, short: str) -> pd.DataFrame:
+    """Energy spectra, averaged over the look directions."""
+    t, y = _epoch(data['Epoch']), _mean(_values(data[flux], np.float32), 2)
+    t, y = _clip(*_steady(t, y, 0.001), trange, f"{short} spectra")
+    return _spectrogram(t, y, _values(data[energy]).ravel()[:y.shape[1]], *_FLUX)
+
+
+PITCH_RANGES = {'0–30°': (0, 30), '75–105°': (75, 105), '150–180°': (150, 180)}
+ENERGY_BANDS = {'0.1–1 keV': (100, 1000), '1–10 keV': (1000, 10_000)}
+
+
+def _pitch_angles(data: dict, probe: str, product: str, trange) -> dict:
+    """Electron energy spectra in ranges of pitch angle, or pitch-angle distributions in bands of energy."""
+    pre = f"ts{probe}_l3_ace"
+    t, y = _clip(*_steady(_epoch(data['Epoch']), _values(data[f"{pre}_pitch_def"], np.float32), 0.001), trange, "ACE pitch angles")
+    energy, angle = (_values(data[f"{pre}_{k}"]).ravel() for k in ('energy', 'pitch_angle'))
+    if product == 'ranges':
+        solid = np.sin(np.radians(angle))
+        return {f"Electrons {name}": _spectrogram(t, _mean(y[:, :, sel], 2, solid[sel]), energy, *_FLUX)
+                for name, (a, b) in PITCH_RANGES.items() if (sel := (angle >= a) & (angle <= b)).any()}
+    return {f"Pitch Angles {name}": _spectrogram(t, _mean(y[:, (energy >= a) & (energy < b)], 1), angle, *_FLUX, 'Pitch angle', '°', False)
+            for name, (a, b) in ENERGY_BANDS.items()}
+
+
+_WNA = {         # variable -> dataset name, label, unit, logarithmic color scale
+    'bsumperp': ('δB⊥ Power', 'PSD', 'nT²/Hz', True), 'b3': ('δB∥ Power', 'PSD', 'nT²/Hz', True),
+    'esum1_2': ('δE Power', 'PSD', '(mV/m)²/Hz', True), 'thsvd': ('Wave Normal Angle', 'Angle to B', '°', False),
+    'ellsvd': ('Ellipticity', 'Ellipticity', '', False), 'plansvd': ('Planarity', 'Planarity', '', False),
+    'poyf1_2': ('Poynting Flux', 'Poynting flux', 'nW/(m² Hz)', True), 'thpoyf1_2': ('Poynting Angle', 'Angle to B', '°', False)}
+
+
+def _wave_analysis(data: dict, probe: str, trange) -> dict:
+    """Spectrograms of the level 3 wave analysis. Its power is for positive and negative frequencies; twice that is the
+    one-sided power used everywhere else in the app (the two then agree to 0.5 % with the spectra of MSC and EFI). Angles and polarization are left out where the magnetic power is not
+    above the quiet level of MSC: they are random there."""
+    from physics import noise_spectrum
+    pre, t, freqs, out = f"ts{probe}_l3_wna_", _epoch(data['Epoch']), _values(data['Frequency']).ravel(), {}
+    weak = 2 * _values(data[f"{pre}bsum"]) < 3 * noise_spectrum('MSC', freqs, 3) if f"{pre}bsum" in data else None
+    for key, (name, label, unit, log_values) in _WNA.items():
+        if pre + key not in data:
+            continue
+        y = _values(data[pre + key])
+        if weak is not None:
+            y[weak] = np.nan
+        ts, ys = _clip(*_steady(t, y, 0.001), trange, "wave analysis")
+        out[name] = _spectrogram(ts, ys * (2 if log_values else 1), freqs, label, unit, 'Frequency', 'Hz', True, log_values)
+    return out
+
+
+def _magic(data: dict, names: tuple, product: str, coord: str, probe: str, trange) -> tuple:
     """MAGIC without the samples its team flags: magnetic torquers on, or no final attitude."""
     from physics import igrf_nec, nec_to_fac
-    t, y, flag = _epoch(cdf.varget('Epoch')), _values(cdf, names[0]), np.asarray(cdf.varget(names[1])).ravel()
+    t, y, flag = _epoch(data['Epoch']), _values(data[names[0]]), np.asarray(data[names[1]]).ravel()
     y[flag != 0] = np.nan
     if not np.isfinite(y).any():
         raise NoData("every MAGIC sample of this interval is flagged: magnetic torquers on or no final attitude")
@@ -408,96 +497,103 @@ def _magic(cdf, names: tuple, product: str, coord: str, probe: str, trange) -> t
 def load(inst: str, product: str, probe: str, trange, coord: str) -> dict:
     """Load one product of one spacecraft over trange = ('YYYY-mm-dd HH:MM:SS', ...).
 
-    Returns {name: DataFrame}; every frame carries attrs kind ('vector' or 'spectrogram'), label, unit, coord,
-    instrument, product, probe and, for the wave sensors, lowest_hz."""
-    import cdflib
+    Returns {name: DataFrame}; every frame carries attrs kind ('vector' or 'spectrogram'), label, unit, coord, inst,
+    instrument, product, probe, level, source and, for the wave sensors, lowest_hz and clipped (packets at the limit of the sensor)."""
     from physics import RESPONSE
     spec = INSTRUMENTS[inst]
     if product not in spec.products:
         raise DataError(f"unknown {spec.short} product '{product}'")
     if probe not in spec.craft:
-        raise NoData(f"{craft(probe)} has no public {spec.short} data",
-                     "Choose TRACERS 2. Its twin sensor on TRACERS 1 has no public data yet.")
+        raise NoData(f"{craft(probe)} has no public {spec.short} data", "Choose TRACERS 2.")
     if coord not in coordinates(inst, product, probe):
         coord = coordinates(inst, product, probe)[0]
+    about = dict(inst=inst, instrument=spec.short, product=product, probe=probe, level=spec.level)
     if inst == 'orbit':
-        df = positions(probe, trange[0], trange[1], coord)
+        out = {'Position': positions(probe, trange[0], trange[1], coord)}
+        about['level'] = ''
     else:
-        path, names = fetch(inst, product, probe, coord, trange), _variables(inst, product, probe, coord)
-        try:
-            with _reading(f"the {spec.short} file"):
-                cdf = cdflib.CDF(path)
+        data = fetch(inst, product, probe, coord, trange)
+        axis, names, _ = _variables(inst, product, probe, coord)
+        about['source'] = str(data.get('source', 'cdaweb'))
+        with _reading(f"the {spec.short} data"):
+            if inst == 'pad':
+                out = _pitch_angles(data, probe, product, trange)
+            elif inst == 'wna':
+                out = _wave_analysis(data, probe, trange)
+            elif inst in ('ace', 'aci'):
+                out = {'Electrons' if inst == 'ace' else 'Ions': _spectra(data, names[0], f"ts{probe}_l2_{inst}_energy", trange, spec.short)}
+            else:
                 if inst == 'mag':
-                    t, y = _clip(*_steady(_epoch(cdf.varget(f"ts{probe}_l2_mag_16sps_epoch")), _values(cdf, names[0]), 1 / 16),
-                                 trange, "MAG data")
+                    t, y = _clip(*_steady(_epoch(data[axis]), _values(data[names[0]]), 1 / 16), trange, "MAG data")
                 elif inst == 'magic':
-                    t, y = _magic(cdf, names, product, coord, probe, trange)
-                elif inst in ('msc', 'efi'):
-                    t, y = _waveform(cdf, names[0], product, trange, spec.short)
+                    t, y = _magic(data, names, product, coord, probe, trange)
                 else:
-                    energy = f"ts{probe}_l2_{inst}_energy"
-                    df = _spectra(cdf, names[0], energy, trange, spec.short)
-        except DamagedFile:
-            if not path.startswith(EXAMPLE_DIR):
-                os.unlink(path)
-            raise
-        if inst in ('mag', 'magic', 'msc'):
-            df = _vector_frame(t, y, 'B')
-            df.attrs.update(kind='vector', label='B' if product == 'b' else 'δB', unit='nT')
-        elif inst == 'efi':
-            df = _vector_frame(t, y * 1e3, 'E')
-            df.attrs.update(kind='vector', label='δE', unit='mV/m')
-    if inst in ('msc', 'efi'):
-        df.attrs['lowest_hz'] = RESPONSE[spec.short][1]
-    if df.attrs['kind'] == 'vector':
-        df.attrs['coord'] = coord.upper()
-    df.attrs.update(instrument=spec.short, product=product, probe=probe, level='' if inst == 'orbit' else 'L2')
-    return {{'orbit': 'Position', 'ace': 'Electrons', 'aci': 'Ions'}.get(inst, spec.short): df}
+                    t, y, about['clipped'] = _waveform(data, axis, names[0], product, trange, spec.short)
+                    about['lowest_hz'] = RESPONSE[spec.short][1]
+                df = _vector_frame(t, y * 1e3, 'E') if inst == 'efi' else _vector_frame(t, y, 'B')
+                df.attrs.update(kind='vector', label='δE' if inst == 'efi' else 'B' if product == 'b' else 'δB',
+                                unit='mV/m' if inst == 'efi' else 'nT')
+                out = {spec.short: df}
+    for df in out.values():
+        df.attrs.update(about, **({'coord': coord.upper()} if df.attrs['kind'] == 'vector' else {}))
+    return out
 
 
 # What exists on a day
 
 def day_inventory(day: str) -> dict:
-    """{(instrument, spacecraft): does CDAWeb have data of it on this UTC day}."""
-    import requests
+    """{(instrument, spacecraft): is there a daily file at SPDF or Iowa}, for every instrument with files."""
     from concurrent.futures import ThreadPoolExecutor
-    d0 = pd.Timestamp(day)
-    d1 = d0 + pd.Timedelta(days=1)
-    wanted = [(k, p) for k, inst in INSTRUMENTS.items() if inst.dataset for p in inst.craft]
+    date_, wanted = pd.Timestamp(day), [(k, p) for k, inst in INSTRUMENTS.items() if inst.archive for p in inst.craft]
+    failed = []
 
     def one(key):
-        url = f"{CDAWEB_REST}/{dataset_id(*key)}/inventory/{d0:%Y%m%dT%H%M%SZ},{d1:%Y%m%dT%H%M%SZ}"
-        r = _get(url, (8, 30), headers={'Accept': 'application/json'})
-        if r.status_code == 404:
-            return False
-        r.raise_for_status()
-        for found in r.json().get('InventoryDescription') or []:
-            for span in found.get('TimeInterval') or []:
-                a, b = (pd.Timestamp(span[x]).tz_localize(None) for x in ('Start', 'End'))
-                if min(b, d1) - max(a, d0) > pd.Timedelta(minutes=1):        # files reach a few seconds into the next day
+        answers = []
+        for where in ('iowa', 'spdf'):
+            try:
+                if sources.daily_file(where, INSTRUMENTS[key[0]].archive, key[1], date_):
                     return True
-        return False
-    try:
-        with ThreadPoolExecutor(3) as pool:
-            return dict(zip(wanted, pool.map(one, wanted)))
-    except requests.exceptions.RequestException as e:
-        raise explained(e, "the data inventory of CDAWeb") from e
+                answers.append(False)
+            except Unreachable as e:
+                failed.append(e)
+        return False if answers else None
+    with ThreadPoolExecutor(4) as pool:
+        found = dict(zip(wanted, pool.map(one, wanted)))
+    if all(v is None for v in found.values()):
+        raise failed[0]
+    return found
+
+
+def wave_stretches(probe: str, day: str) -> list:
+    """[(start, end)] of the intervals of a UTC day with waveforms, at least a minute each: when the spacecraft was really
+    taking data at the full rate. Read from the packet times of EFI, else of MSC."""
+    d0, errors = pd.Timestamp(day), []
+    for inst in ('efi', 'msc'):
+        axis = _variables(inst, 'roi', probe, 'tscs')[0]
+        for where in ('iowa', 'spdf'):
+            try:
+                url = sources.daily_file(where, INSTRUMENTS[inst].archive, probe, d0)
+                if url:
+                    t = _epoch(np.sort(sources.remote(url).read(axis).ravel()))
+                    return [(pd.Timestamp(int(t[a])), pd.Timestamp(int(t[b - 1]))) for a, b in stretches(t, 2.0) if t[b - 1] - t[a] > 60e9]
+            except DataError as e:
+                errors.append(e)
+    if errors:
+        raise errors[0]
+    return []
 
 
 def roi_list(probe: str) -> pd.DataFrame:
     """Planned regions of interest of a spacecraft: start, end, orbit. The list is fetched again after 12 hours."""
-    import requests
     path = _cache_path('roi', f"ts{probe}.csv")
     if not os.path.exists(path) or time.time() - os.path.getmtime(path) > 12 * 3600:
         try:
-            r = requests.get(ROI_LIST.format(probe), timeout=(10, 60))
-            r.raise_for_status()
-            _write(path, r.content)
-        except requests.exceptions.RequestException as e:
+            _write(path, sources.get(ROI_LIST.format(probe)).content)
+        except DataError as e:
             if not os.path.exists(path):
-                raise Unreachable("the list of regions of interest at the University of Iowa could not be reached",
+                raise Unreachable("the list of passes at the University of Iowa could not be reached",
                                   "You can still type the times of an interval. Try again in a few minutes.") from e
-    with _reading("the list of regions of interest"):
+    with _reading("the list of passes"):
         with open(path, 'rb') as f:
             df = pd.read_csv(io.BytesIO(f.read()), comment='#')
         out = pd.DataFrame({'start': pd.to_datetime(df['Start_Epoch']), 'end': pd.to_datetime(df['End_Epoch']),
@@ -505,29 +601,18 @@ def roi_list(probe: str) -> pd.DataFrame:
     return out.sort_values('start').reset_index(drop=True)
 
 
-# Positions (SSCWeb) and the main field
+# Positions
 
-def _positions_day(probe: str, day: pd.Timestamp):
-    """Geographic, solar magnetic and GSM positions of one UTC day, one a minute, in km."""
-    import requests
-    url = f"{SSCWEB_REST}/tracers{probe}/{day:%Y%m%dT%H%M%SZ},{day + pd.Timedelta(days=1):%Y%m%dT%H%M%SZ}/geo,sm,gsm/"
-    try:
-        r = requests.get(url, headers={'Accept': 'application/json'}, timeout=(10, 60))
-        if r.status_code == 404:
-            return None
-        r.raise_for_status()
-        answer = r.json()
-    except requests.exceptions.RequestException as e:
-        raise explained(e, "the orbits at SSCWeb") from e
-    plain = _without_types(answer)
+def _orbit_sscweb(probe: str, day: pd.Timestamp) -> pd.DataFrame:
+    url = f"{SSCWEB}/tracers{probe}/{day:%Y%m%dT%H%M%SZ},{day + pd.Timedelta(days=1):%Y%m%dT%H%M%SZ}/geo/"
+    plain = _without_types(sources.get(url, headers={'Accept': 'application/json'}).json())
     with _reading("the answer of SSCWeb"):
         data = plain['Result'].get('Data') or []
         if not data:
-            return None
+            raise NoData("SSCWeb has no orbit of this day")
         times = pd.DatetimeIndex(pd.to_datetime(data[0]['Time'], utc=True)).tz_localize(None)
-        cols = {f"{c['CoordinateSystem'].lower()}_{x}": c[x.upper()] for c in data[0]['Coordinates'] for x in 'xyz'}
-    df = pd.DataFrame(cols, index=times.as_unit('ns'), dtype=np.float64)
-    return df[df.index < day + pd.Timedelta(days=1)]
+        xyz = data[0]['Coordinates'][0]
+        return pd.DataFrame({x: xyz[x.upper()] for x in 'xyz'}, index=times.as_unit('ns'), dtype=np.float64)
 
 
 def _without_types(x):
@@ -539,16 +624,44 @@ def _without_types(x):
     return {k: _without_types(v) for k, v in x.items()} if isinstance(x, dict) else x
 
 
+def _orbit_from_msc(where: str, probe: str, day: pd.Timestamp) -> pd.DataFrame:
+    """The positions written with the MSC packets: radius, colatitude and longitude. Minutes farther than 3 minutes from
+    a packet are left out."""
+    from scipy.interpolate import CubicSpline
+    url = sources.daily_file(where, INSTRUMENTS['msc'].archive, probe, day)
+    if not url:
+        raise NoData("no MSC file of this day to take the orbit from")
+    with _reading("the orbit in the MSC file"):
+        cdf = sources.remote(url)
+        t, (r, colat, lon) = _epoch(cdf.read('Epoch').ravel()), _values(cdf.read(f"ts{probe}_location")).T
+        ok = np.isfinite(r) & np.r_[True, np.diff(t) > 20e9]          # one packet in 20 s is enough
+        t, r, colat, lon = t[ok], r[ok], np.radians(colat[ok]), np.radians(lon[ok])
+        xyz = np.column_stack([r * np.sin(colat) * np.cos(lon), r * np.sin(colat) * np.sin(lon), r * np.cos(colat)])
+        grid = pd.date_range(day, day + pd.Timedelta(days=1), freq='min', inclusive='left').as_unit('ns')
+        g = grid.values.astype(np.int64)
+        after = np.clip(np.searchsorted(t, g), 1, len(t) - 1)
+        near = (g >= t[0]) & (g <= t[-1]) & (t[after] - t[after - 1] < 180e9)
+        return pd.DataFrame(CubicSpline((t - t[0]) / 1e9, xyz)((g - t[0]) / 1e9)[near], index=grid[near], columns=list('xyz'))
+
+
+def _positions_day(probe: str, day: pd.Timestamp) -> pd.DataFrame:
+    """Geographic positions of one UTC day in km, one a minute."""
+    try:
+        df = sources.first_answer([('sscweb', lambda: _orbit_sscweb(probe, day))]
+                                  + [(w, lambda w=w: _orbit_from_msc(w, probe, day)) for w in ('iowa', 'spdf')])[1]
+    except NoData:
+        return None
+    return df[df.index < day + pd.Timedelta(days=1)]
+
+
 def orbit(probe: str, start, end) -> pd.DataFrame:
-    """Positions with a margin of five minutes on both sides, in km."""
+    """Geographic positions x, y, z in km with a margin of five minutes on both sides."""
     a, b = pd.Timestamp(start) - pd.Timedelta(minutes=5), pd.Timestamp(end) + pd.Timedelta(minutes=5)
-    days = _cached_days('orbit', f"ts{probe}", a, b, lambda d: _positions_day(probe, d), 30)
-    if not days:
-        raise NoData(f"SSCWeb has no orbit of {craft(probe)} for this interval", "Choose another time.")
-    df = pd.concat(days).sort_index()
+    days = _cached_days('orbit', f"geo_ts{probe}", a, b, lambda d: _positions_day(probe, d), 30)
+    df = pd.concat(days).sort_index() if days else pd.DataFrame(columns=list('xyz'), index=pd.DatetimeIndex([]))
     df = df[~df.index.duplicated()].loc[a:b]
     if len(df) < 4:
-        raise NoData(f"SSCWeb has no orbit of {craft(probe)} for this interval", "Choose another time.")
+        raise NoData(f"there is no orbit of {craft(probe)} for this interval", "Choose another time.")
     return df
 
 
@@ -557,73 +670,68 @@ def position_at(probe: str, t_ns: np.ndarray) -> np.ndarray:
     from scipy.interpolate import CubicSpline
     df = orbit(probe, pd.Timestamp(int(t_ns[0])), pd.Timestamp(int(t_ns[-1])))
     zero = df.index[0].value
-    spline = CubicSpline((df.index.values.astype('datetime64[ns]').astype(np.int64) - zero) / 1e9,
-                         df[['geo_x', 'geo_y', 'geo_z']].to_numpy())
+    spline = CubicSpline((df.index.values.astype('datetime64[ns]').astype(np.int64) - zero) / 1e9, df.to_numpy())
     return spline((np.asarray(t_ns) - zero) / 1e9)
 
 
 def positions(probe: str, start, end, coord: str) -> pd.DataFrame:
     """Position in R_E as a dataset of the app, one sample a minute and at least the two ends of the interval."""
+    from physics import geo_to
     df = orbit(probe, start, end)
-    a, b = pd.Timestamp(start).ceil('min'), pd.Timestamp(end).floor('min')
-    df = df.loc[a:b] if len(df.loc[a:b]) > 1 else df
-    out = df[[f"{coord}_{x}" for x in 'xyz']] / R_E_KM
-    out.columns = ['X', 'Y', 'Z']
-    out.index.name = 'time'
+    inside = df.loc[pd.Timestamp(start).ceil('min'):pd.Timestamp(end).floor('min')]
+    df = inside if len(inside) > 1 else df
+    xyz = df.to_numpy() if coord == 'geo' else geo_to(coord, df.index.values, df.to_numpy())
+    out = pd.DataFrame(xyz / R_E_KM, index=pd.DatetimeIndex(df.index, name='time'), columns=['X', 'Y', 'Z'])
     out['R'] = np.sqrt((out.to_numpy() ** 2).sum(axis=1))
     out.attrs.update(kind='vector', label='R', unit='R_E')
     return out
 
 
 def magnetic_place(df: pd.DataFrame) -> pd.DataFrame:
-    """Magnetic latitude (°), magnetic local time (h), altitude (km) and dipole L of an orbit from orbit()."""
-    x, y, z = (df[f"sm_{c}"].to_numpy() for c in 'xyz')
+    """Magnetic latitude (°), magnetic local time (h) and altitude (km) of an orbit from orbit()."""
+    from physics import geo_to
+    x, y, z = geo_to('sm', df.index.values, df.to_numpy()).T
     r = np.sqrt(x * x + y * y + z * z)
-    lat = np.degrees(np.arcsin(z / r))
-    return pd.DataFrame({'mlat': lat, 'mlt': (12 + np.degrees(np.arctan2(y, x)) / 15) % 24, 'alt': r - R_E_KM,
-                         'L': r / R_E_KM / np.cos(np.radians(lat)) ** 2}, index=df.index)
+    return pd.DataFrame({'mlat': np.degrees(np.arcsin(z / r)), 'mlt': (12 + np.degrees(np.arctan2(y, x)) / 15) % 24,
+                         'alt': r - R_E_KM}, index=df.index)
 
 
-# OMNI solar wind (CDAWeb), for the page on the location
+# OMNI solar wind, for the page on the location
 
 # 1-min OMNI, time-shifted to the bow shock nose (King and Papitashvili 2005)
 OMNI_VARS = {
     'F': 'B', 'BX_GSE': 'Bx', 'BY_GSM': 'By_GSM', 'BZ_GSM': 'Bz_GSM', 'flow_speed': 'V', 'proton_density': 'n',
-    'Pressure': 'Pdyn', 'Beta': 'beta', 'Mach_num': 'M_A', 'Mgs_mach_num': 'M_ms', 'SYM_H': 'SYM_H', 'AE_INDEX': 'AE',
+    'Pressure': 'Pdyn', 'Mach_num': 'M_A', 'SYM_H': 'SYM_H', 'AE_INDEX': 'AE',
 }
-_OMNI_FILL = {'n': 999, 'Pdyn': 99, 'M_A': 999, 'M_ms': 99, 'V': 9999, 'beta': 999}
+_OMNI_FILL = {'n': 999, 'Pdyn': 99, 'M_A': 999}
+
+
+def _omni_from_spdf(day: pd.Timestamp) -> dict:
+    """A day of the monthly OMNI file."""
+    folder = f"{sources.SPDF}/omni/omni_cdaweb/hro_1min/{day:%Y}/"
+    names = [n for n in sources.listing(folder) if n.startswith(f"omni_hro_1min_{day:%Y%m}01_v")]
+    if not names:
+        raise NoData("SPDF has no OMNI file of this month")
+    zero = 62_167_219_200_000.0 + day.value / 1e6            # CDF_EPOCH counts milliseconds from the year 0
+    return sources.cut(sources.remote(folder + names[-1]), 'Epoch', tuple(OMNI_VARS), zero, zero + 86_399_999)
 
 
 def _omni_day(day: pd.Timestamp):
     """One UTC day of 1-min OMNI, fill values as NaN; None if not published."""
-    import tempfile
     import cdflib
     try:
-        raw = _ask_cdaweb('OMNI_HRO_1MIN', tuple(OMNI_VARS), day, day + pd.Timedelta(days=1))
+        data = sources.first_answer([('spdf', lambda: _omni_from_spdf(day)), (
+            'cdaweb', lambda: sources.from_cdaweb('OMNI_HRO_1MIN', tuple(OMNI_VARS), day, day + pd.Timedelta(days=1)))])[1]
     except NoData:
         return None
-    with tempfile.NamedTemporaryFile(suffix='.cdf', delete=False) as tmp:
-        tmp.write(raw)
-    try:
-        with _reading(f"OMNI of {day:%Y-%m-%d}"):
-            cdf = cdflib.CDF(tmp.name)
-            zvars = set(cdf.cdf_info().zVariables)
-            times = cdflib.cdfepoch.to_datetime(cdf.varget('Epoch'))
-            cols = {}
-            for var, name in OMNI_VARS.items():
-                if var not in zvars:
-                    continue
-                v = _values(cdf, var)
-                fill = cdf.varattsget(var).get('FILLVAL')
-                if fill is not None:
-                    v[np.isclose(v, float(np.asarray(fill).ravel()[0]))] = np.nan
-                v[np.abs(v) >= 9999] = np.nan           # fill values are runs of 9s
-                if name in _OMNI_FILL:
-                    v[v >= _OMNI_FILL[name]] = np.nan
-                cols[name] = v
-    finally:
-        os.unlink(tmp.name)
-    return pd.DataFrame(cols, index=pd.DatetimeIndex(times, name='time'))
+    if not data:
+        return None
+    cols = {}
+    for var, name in OMNI_VARS.items():
+        v = _values(data[var])
+        v[np.abs(v) >= _OMNI_FILL.get(name, 9999)] = np.nan           # fill values are runs of 9s
+        cols[name] = v
+    return pd.DataFrame(cols, index=pd.DatetimeIndex(cdflib.cdfepoch.to_datetime(data['Epoch']), name='time'))
 
 
 def load_omni(start, end) -> pd.DataFrame:
@@ -709,7 +817,7 @@ def read_cdf(raw: bytes) -> dict:
                     continue
                 df = df[~df.index.duplicated()].sort_index()
                 if np.isfinite(df.to_numpy()).any():
-                    df.attrs.update(instrument='CDF', product='', probe='', level='', coord=coord if arr.ndim == 2 else '')
+                    df.attrs.update(inst='', instrument='CDF', product='', probe='', level='', coord=coord if arr.ndim == 2 else '')
                     out[v] = df
         if not out:
             raise NoData("the file has no time series with one value or a vector of 2 to 4 components per time",

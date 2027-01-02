@@ -8,6 +8,7 @@ import streamlit as st
 from ui.controls import control_row, lag_range, number_box, pick_dataset, pick_variable
 from ui.datasets import cadence_of, column_symbol, is_position, line_datasets, variable_order, vector_components
 from ui.drawing import on_uniform_grid
+from ui.messages import show_notice
 from ui.plot_state import details_area, show_figure, show_notes, widget_key
 
 
@@ -29,6 +30,7 @@ def render_sf_analysis(datasets: dict, info: dict, subsample_pts: int):
     bar = control_row()
     key = pick_dataset(bar, keys, "sf_dataset")
     df = lines[key]
+    show_notice(df)
     comps = vector_components(df)
     col = pick_variable(bar, df, "sf_col", (["Vector"] if len(comps) >= 2 else []) + variable_order(df), len(keys))
     dt = cadence_of(df)

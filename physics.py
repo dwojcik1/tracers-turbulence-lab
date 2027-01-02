@@ -678,7 +678,7 @@ def fit_limits(f: np.ndarray, p: np.ndarray, f_nyquist: float, noise: Optional[n
 
 _RESPONSE_DIR = os.path.join(os.path.dirname(__file__), 'assets', 'response')
 RESPONSE = {'MSC': ('msc.csv', 3.0), 'EFI': ('efi_eac.csv', 8.0)}      # file, lowest frequency kept in Hz
-_PERIODS = 6           # a stretch must hold this many periods of a frequency: a snapshot of 0.5 s starts at 12 Hz
+PERIODS = 6            # a stretch must hold this many periods of a frequency: a snapshot of 0.5 s starts at 12 Hz
 
 
 def sensor_response(instrument: str, component: int) -> tuple:
@@ -688,17 +688,23 @@ def sensor_response(instrument: str, component: int) -> tuple:
     return table[:, 0], table[:, i] + 1j * table[:, i + 1]
 
 
+def edge_seconds(instrument: str) -> float:
+    """How much to leave out at both ends of a waveform after remove_response. A test with known signals gives errors of
+    1 to 3 times the signal in the first second and below 2 % after this time."""
+    return PERIODS / RESPONSE[instrument][1]
+
+
 def remove_response(x: np.ndarray, dt: float, instrument: str) -> np.ndarray:
     """A waveform (N, components) without gaps, divided by the response of its sensor in the frequency domain.
 
     The L2 waveforms are calibrated at one frequency. Below the lowest frequency kept, the response is so small that
     the division would only raise noise, so those frequencies are removed, and in a short snapshot those with fewer than
-    _PERIODS periods. Both ends are extended by their mirror
-    image, which keeps the jump between them out of the result."""
+    PERIODS periods. Both ends are extended by their mirror
+    image. The result is still wrong for about PERIODS periods of the lowest frequency at both ends, see edge_seconds."""
     from scipy import fft
     x = np.asarray(x, dtype=np.float64)
     n = len(x)
-    lowest = max(RESPONSE[instrument][1], _PERIODS / (n * dt))
+    lowest = max(RESPONSE[instrument][1], PERIODS / (n * dt))
     pad = min(n - 1, int(round(2.0 / dt)))
     size = fft.next_fast_len(n + 2 * pad, real=True)
     f = fft.rfftfreq(size, dt)
@@ -733,7 +739,7 @@ def wave_spectrogram(x: np.ndarray, t_ns: np.ndarray, dt: float, f_lo: float, co
     edges = 10 ** np.arange(np.log10(f_lo), np.log10(f[-1]) + 1 / per_decade, 1 / per_decade)
     which = np.digitize(f, edges)
     bins = np.unique(which[(f >= f_lo)])
-    lowest = np.concatenate([np.full(len(range(a, b - size + 1, size // 2)), _PERIODS / ((b - a) * dt))
+    lowest = np.concatenate([np.full(len(range(a, b - size + 1, size // 2)), PERIODS / ((b - a) * dt))
                              for a, b in zip(starts, ends)])           # filtered below it, see remove_response
     window = np.hanning(size)
     scale = 2 * dt / np.sum(window ** 2)
@@ -770,6 +776,11 @@ _IONS = {'O+': 15.99437, 'He+': 4.00205, 'H+': 1.00728}      # mass in u
 def gyrofrequencies(b_nt: float) -> Dict[str, float]:
     """{'O+': f_c, 'He+': f_c, 'H+': f_c} in Hz."""
     return {ion: _E * b_nt * 1e-9 / (2 * np.pi * mass * _AMU) for ion, mass in _IONS.items()}
+
+
+def electron_gyrofrequency(b_nt: float) -> float:
+    """In Hz."""
+    return _E * b_nt * 1e-9 / (2 * np.pi * _MASS['e'])
 
 
 def _igrf_coefficients(year: float) -> tuple:
@@ -832,3 +843,89 @@ def nec_to_fac(v: np.ndarray, field: np.ndarray) -> np.ndarray:
     y /= np.linalg.norm(y, axis=1, keepdims=True)
     x = np.cross(y, z)
     return np.column_stack([np.einsum('ij,ij->i', v, e) for e in (x, y, z)])
+
+
+def geo_to(frame: str, times: np.ndarray, xyz: np.ndarray) -> np.ndarray:
+    """Vectors (N, 3) from geographic to solar magnetic ('sm') or geocentric solar magnetospheric ('gsm') coordinates.
+
+    Direction of the Sun and sidereal time as in Hapgood (1992), dipole axis from IGRF-14."""
+    t = np.asarray(times, dtype='datetime64[ns]').astype(np.int64) / 1e9
+    days = t / 86400 - 10957.5                       # since noon of 1 January 2000
+    century = days / 36525
+    dipole = _dipole_axis(times)
+    anomaly = np.radians(357.528 + 0.9856003 * days)
+    longitude = np.radians(280.460 + 0.9856474 * days + 1.915 * np.sin(anomaly) + 0.020 * np.sin(2 * anomaly))
+    tilt = np.radians(23.439 - 0.013 * century)
+    right = np.arctan2(np.cos(tilt) * np.sin(longitude), np.cos(longitude))
+    decl = np.arcsin(np.sin(tilt) * np.sin(longitude))
+    sidereal = np.radians(280.46062 + 360.98564737 * days)
+    sun = np.column_stack([np.cos(decl) * np.cos(right - sidereal), np.cos(decl) * np.sin(right - sidereal), np.sin(decl)])
+    axis = np.broadcast_to(dipole, sun.shape)
+    y = np.cross(axis, sun)
+    y /= np.linalg.norm(y, axis=1, keepdims=True)
+    x, z = (np.cross(y, axis), axis) if frame == 'sm' else (sun, np.cross(sun, y))
+    return np.column_stack([np.einsum('ij,ij->i', xyz, e) for e in (x, y, z)])
+
+
+# External field of Tsyganenko (1996)
+
+T96_VALID = {'Pdyn': (0.5, 10.0), 'SYM_H': (-100.0, 20.0), 'By_GSM': (-10.0, 10.0), 'Bz_GSM': (-10.0, 10.0)}
+
+
+def t96_external(times: np.ndarray, geo_km: np.ndarray, pdyn: np.ndarray, dst: np.ndarray, by: np.ndarray,
+                 bz: np.ndarray) -> np.ndarray:
+    """Field of the magnetospheric currents in nT, solar magnetic coordinates, from the T96 model (Tsyganenko 1995, 1996).
+
+    pdyn (nPa), dst (nT, SYM-H as its proxy), by and bz (GSM, nT) are the upstream conditions at the same times. Rows
+    without them are NaN."""
+    from geopack import t96
+    gsm = geo_to('gsm', times, geo_km) / _IGRF_RADIUS
+    # The dipole tilt is the angle of the dipole axis to the GSM z axis, positive toward the Sun
+    axis = geo_to('gsm', times, np.broadcast_to(_dipole_axis(times), geo_km.shape))
+    tilt = np.arcsin(np.clip(axis[:, 0], -1, 1))
+    out = np.full(gsm.shape, np.nan)
+    drivers = np.column_stack([pdyn, dst, by, bz]).astype(float)
+    for i in np.nonzero(np.isfinite(drivers).all(axis=1) & np.isfinite(gsm).all(axis=1))[0]:
+        out[i] = t96.t96([*drivers[i], 0, 0, 0, 0, 0, 0], tilt[i], *gsm[i])
+    c, s = np.cos(tilt), np.sin(tilt)                # from GSM to SM: a rotation about y by the tilt
+    return np.column_stack([c * out[:, 0] - s * out[:, 2], out[:, 1], s * out[:, 0] + c * out[:, 2]])
+
+
+def _dipole_axis(times: np.ndarray) -> np.ndarray:
+    """North end of the dipole axis in geographic coordinates, a unit vector."""
+    t = np.asarray(times, dtype='datetime64[ns]').astype(np.int64)
+    g, h = _igrf_coefficients(1970 + float(np.median(t)) / 1e9 / (365.2425 * 86400))
+    axis = -np.array([g[1, 1], h[1, 1], g[1, 0]])
+    return axis / np.linalg.norm(axis)
+
+
+# Moments of the particles
+
+_MASS = {'e': 9.1093837015e-31, 'p': 1.67262192369e-27}      # kg
+_EV_TO_MW = _E * 1e4 * 1e3        # eV/(cm² s) to mW/m²
+
+
+def particle_moments(flux: np.ndarray, energy: np.ndarray, species: str) -> Dict[str, np.ndarray]:
+    """Moments of omnidirectional differential energy flux (N, energies) in eV/(cm² s sr eV), for an isotropic distribution.
+
+    density (cm⁻³), temperature (eV, two thirds of the mean energy) and pressure (nPa) of the measured energies only, and
+    the energy flux (mW/m²) and mean energy (eV) of the particles that come down in one hemisphere, over which an
+    isotropic flux integrates to π. Negative values, left by the subtraction of the background, count as they are."""
+    speed = np.sqrt(2 * np.asarray(energy) * _E / _MASS[species]) * 100        # cm/s
+    flux = np.where(np.isfinite(flux), flux, 0.0)
+    integral = lambda y: np.trapezoid(y, energy, axis=1)
+    density = 4 * np.pi * integral(flux / energy / speed)
+    content = 4 * np.pi * integral(flux / speed)                 # eV/cm³
+    number, power = np.pi * integral(flux / energy), np.pi * integral(flux)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        some = (density > 0) & (content > 0)
+        down = (number > 0) & (power > 0)
+        return {'density': density, 'temperature': np.where(some, 2 * content / (3 * density), np.nan),
+                'pressure': 2 / 3 * content * _E * 1e6 * 1e9, 'energy_flux': power * _EV_TO_MW,
+                'mean_energy': np.where(down, power / number, np.nan)}
+
+
+def gyroradius_km(temperature_ev: float, b_nt: float, species: str) -> float:
+    """Thermal gyroradius sqrt(2kT/m)/Ω."""
+    m = _MASS[species]
+    return float(np.sqrt(2 * temperature_ev * _E / m) / (_E * b_nt * 1e-9 / m)) / 1e3

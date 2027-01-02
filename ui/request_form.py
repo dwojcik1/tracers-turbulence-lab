@@ -6,26 +6,26 @@ import streamlit as st
 
 from session.loading import run_load
 from session.request import TIME_FORMAT, go_to, item_label, request_item, request_problems
-from tracers_data import COORDS, INSTRUMENTS, SPACECRAFT, coordinates, craft, on_disk, product_label
+from tracers_data import COORDS, INSTRUMENTS, LEVELS, SPACECRAFT, coordinates, craft, on_disk, product_label
 from ui.availability import render_availability
 from ui.form_parts import step_heading, time_range_inputs
 from ui.messages import show_problem
 from ui.text import duration_text
 
 INSTRUMENT_DESC = {
-    'mag': "DC magnetic field, 16 samples/s along the whole orbit. TRACERS 2 only. The files are marked as preliminary, "
-           "and some intervals keep a tone at the spin period of 6 s.",
+    'mag': "DC magnetic field, 16 samples/s along the whole orbit. TRACERS 2 only.",
     'msc': "Magnetic field of waves, 2048 samples/s, without gaps inside a region of interest (ROI). Corrected here for the "
-           "response of the sensor, from 3 Hz up.",
+           "response of the sensor.",
     'efi': "Electric field of waves in the spin plane, 2048 samples/s, without gaps inside a region of interest (ROI). "
-           "Corrected here for the response of the sensor, from 8 Hz up. The DC electric field is not public yet.",
-    'ace': "Electrons from 20 eV to 13.5 keV, a spectrum every 50 ms in a region of interest (ROI) and every 6.4 s outside. "
-           "Below about 200 eV the spacecraft hides a part of the view in some months.",
-    'aci': "Ions from 8 eV to 20 keV, a spectrum every 0.3 s in a region of interest (ROI) and about every 40 s outside. "
-           "The team gives the absolute flux to a factor of 2 or more.",
-    'magic': "Second magnetometer, a technology test, 16 samples/s. TRACERS 2 only. It has strong tones at the spin period and "
-             "differs from MAG by hundreds of nT: use it where MAG has no data, not for weak fluctuations.",
-    'orbit': "Position of the spacecraft from SSCWeb, one a minute, in Earth radii.",
+           "Corrected here for the response of the sensor. The DC electric field is not public yet.",
+    'ace': "Electrons from 20 eV to 13.5 keV, a spectrum every 50 ms in a region of interest (ROI) and every 6.4 s outside.",
+    'aci': "Ions from 8 eV to 20 keV, a spectrum every 0.3 s in a region of interest (ROI) and about every 40 s outside.",
+    'magic': "Second magnetometer, a technology test, 16 samples/s. TRACERS 2 only. Use it where MAG has no data.",
+    'orbit': "Position of the spacecraft, one a minute, in Earth radii.",
+    'pad': "Electrons sorted by their angle to the magnetic field, from ACE and MAG. Near 0° they move along the field: down in "
+           "the northern cusp, up in the southern one. Near 180° it is the other way round.",
+    'wna': "Spectra, polarization, wave normal angle and Poynting flux in bands of 20 Hz up to 1 kHz, computed by the team with PRASSADCO from "
+           "MSC and EFI. TRACERS 2 only, and only at SPDF.",
 }
 COORD_HELP = ("FAC: z along the IGRF model field, y along z × R, x completes the set, so x and y are perpendicular to the field. "
               "SM: z along the dipole. GEO turns with the Earth, GEI does not. NEC: north, east, down. TSCS turns with "
@@ -73,15 +73,20 @@ def render_tracers_form():
     """Steps for one choice of data. Choices go into the load list, each with its own spacecraft, product, coordinates
     and time range."""
     step_heading(1, "Instrument and Spacecraft")
+    level = st.segmented_control("Data Level", list(LEVELS), key="level", format_func=LEVELS.get, required=True,
+                                 help="Level 2: calibrated measurements of one instrument. Level 3: quantities the TRACERS team "
+                                      "derived from several of them.")
     c_inst, c_probe = st.columns(2)
-    inst_key = c_inst.selectbox("Instrument", list(INSTRUMENTS), key="inst_key",
-                                format_func=lambda k: f"{INSTRUMENTS[k].name} ({INSTRUMENTS[k].short})")
+    inst_key = _select(c_inst, "Instrument", [k for k, i in INSTRUMENTS.items() if i.level == level], "inst_key",
+                       format_func=lambda k: f"{INSTRUMENTS[k].name} ({INSTRUMENTS[k].short})")
     inst = INSTRUMENTS[inst_key]
     probes = c_probe.multiselect("Spacecraft", list(SPACECRAFT), key="probes", format_func=craft,
                                  placeholder="Choose one or both",
                                  help="The two follow each other on the same orbit, 10 to 120 s apart.")
     probes = [p for p in SPACECRAFT if p in probes]
     st.caption(INSTRUMENT_DESC[inst_key])
+    if inst.notice:
+        st.caption(f":material/warning: {inst.notice[0].upper()}{inst.notice[1:]}.")
     public = [p for p in probes if p in inst.craft]
     if len(public) < len(probes):
         st.warning(f"{craft('1')} has no public {inst.short} data. "
@@ -98,8 +103,8 @@ def render_tracers_form():
     if inst_key == 'msc' and '1' in public:
         st.caption("TRACERS 1 has no MSC data in field-aligned coordinates, because its attitude is not public. The sum over the "
                    "components does not depend on the coordinates, so its spectra can still be compared.")
-    source = f"Dataset `TS{(public or ['2'])[0]}_{inst.dataset}` at CDAWeb" if inst.dataset else "Orbits of SSCWeb"
-    st.caption(f"{source}. Only the chosen time range is downloaded, at most {inst.max_hours:g} h at once.")
+    st.caption(f"Only the chosen time range is downloaded, at most {inst.max_hours:g} h at once, from the first server that has "
+               "it: the TRACERS portal in Iowa, the SPDF archive of NASA or CDAWeb.")
 
     step_heading(3, "Time Range")
     st.selectbox("Example Events", [e[0] for e in EXAMPLE_EVENTS], index=None, key="example_event",
@@ -140,7 +145,7 @@ def render_tracers_form():
     if items and not problems:
         missing = sum(not on_disk(it) for it in items)
         st.caption("Already on this server" if not missing else
-                   f"{missing} download{'s' if missing != 1 else ''} from CDAWeb, about 5 to 30 s for a pass")
+                   f"{missing} download{'s' if missing != 1 else ''}, about 5 to 30 s for a pass")
     if problems:
         show_problem("This request cannot be loaded", problems, st.warning)
 
@@ -148,7 +153,7 @@ def render_tracers_form():
         f"Load {INSTRUMENTS[items[0]['inst']].short} Data" if items else "Load Data"
     if st.button(label, type="primary", width="stretch", disabled=not items or bool(problems)):
         new = {'items': [dict(it) for it in items]}
-        with st.spinner("Loading TRACERS data from CDAWeb"):
+        with st.spinner("Loading TRACERS data"):
             errors = run_load(new)
         if st.session_state.get('request') == new:
             if len(items) > 1:

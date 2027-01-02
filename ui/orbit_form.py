@@ -42,7 +42,7 @@ def render_orbit_form():
         return
     chosen, t0, t1 = req
     tracks, errors = [], []
-    with st.spinner("Loading orbits from SSCWeb"):
+    with st.spinner("Loading orbits"):
         for p in chosen:
             try:
                 tracks.append((craft(p), CRAFT_COLORS[p], track(p, t0, t1), None))
@@ -57,5 +57,5 @@ def render_orbit_form():
             name = "South" if south else "North"
             show_figure(polar_dial(tracks, south, f"{name}, {t0[:16]} – {t1[11:16]}", height=480), f"orbits_{name.lower()}",
                         scope=f"{t0}/{t1}")
-    st.caption("Orbits from SSCWeb, one position a minute, in magnetic latitude and local time. Noon is at the top and dawn on "
+    st.caption("Positions once a minute, in magnetic latitude and local time. Noon is at the top and dawn on "
                "the right in both views. Dots mark the end of each track.")

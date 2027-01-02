@@ -1,7 +1,7 @@
 """
 TRACERS Turbulence Lab
 
-Turbulence diagnostics for TRACERS data in the browser. Data are loaded from CDAWeb. This file starts the
+Turbulence diagnostics for TRACERS data in the browser. This file starts the
 app and lists its pages: views/ has one file per page, ui/ what the pages share on screen, session/ the loaded data.
 """
 
@@ -19,6 +19,7 @@ from views.location import render_context_page
 from views.overview import render_overview
 from views.pdf import render_pdf_analysis
 from views.phase_coherence import render_phase_analysis
+from views.plasma import render_plasma_page
 from views.psd import render_psd_analysis
 from views.pvi import render_pvi_analysis
 from views.statistics import render_summary_analysis
@@ -30,7 +31,7 @@ SIDEBAR_TITLES = {'render_pvi_analysis': "Partial Var of Increments (PVI)"}     
 
 
 # Form choices to keep while another page is shown (Streamlit drops the state of undrawn widgets)
-_FORM_KEYS = {"probes", "inst_key", "start_date", "end_date", "start_time", "end_time",
+_FORM_KEYS = {"probes", "inst_key", "level", "start_date", "end_date", "start_time", "end_time",
               "start_mode", "perf_telemetry", "orb_probes", "orb_start_date",
               "orb_start_time", "orb_end_date", "orb_end_time", "include_current", "palette"}
 
@@ -59,7 +60,8 @@ def main():
         "Interval": [page('overview', render_overview, 'overview'),
                      page('ts', render_time_series_analysis, 'time-series'),
                      page('summary', render_summary_analysis, 'summary')],
-        "Environment": [page('context', render_context_page, 'solar-wind')],
+        "Environment": [page('context', render_context_page, 'solar-wind'),
+                        page('plasma', render_plasma_page, 'plasma')],
         "Spectra": [page('psd', render_psd_analysis, 'psd'), page('wavelet', render_wavelet_analysis, 'wavelet')],
         "Intermittency": [
             page('pdf', render_pdf_analysis, 'pdf'), page('sf', render_sf_analysis, 'structure-functions'),

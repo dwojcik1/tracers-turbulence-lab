@@ -10,6 +10,7 @@ from pathlib import Path
 import streamlit as st
 
 from errors import DataError, problem_text
+from tracers_data import INSTRUMENTS
 
 ISSUES_URL = "https://github.com/dwojcik1/tracers-turbulence-lab/issues"
 log = logging.getLogger(__name__)
@@ -18,6 +19,18 @@ log = logging.getLogger(__name__)
 def show_problem(what: str, causes, box=None):
     """An expected error, in a red box or in the box given (st.warning, st.info)."""
     (box or st.error)(problem_text(what, causes))
+
+
+def show_notice(*frames):
+    """One line for each instrument with what to know before using its data."""
+    lines = {}
+    for df in frames:
+        if (inst := INSTRUMENTS.get(df.attrs.get('inst'))) and inst.notice:
+            n = df.attrs.get('clipped', 0)
+            lines[f"{inst.short}{' level 3' if inst.level == 'L3' else ''}: {inst.notice}."
+                  + (f" Peaks are cut off at the limit of the sensor in {n} packet{'s' if n != 1 else ''} of 0.5 s." if n else "")] = None
+    for line in lines:
+        st.caption(f":material/warning: {line}")
 
 
 @contextmanager

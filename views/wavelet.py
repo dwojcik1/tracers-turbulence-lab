@@ -13,6 +13,7 @@ from ui.datasets import (column_symbol, dataset_info, dataset_line, interval_tit
                          line_datasets, probe_name, psd_unit, title_span, var_label, variable_order,
                          vector_components)
 from ui.drawing import on_uniform_grid, subsampled
+from ui.messages import show_notice
 from ui.plot_state import details_area, show_figure, show_notes, widget_key
 
 
@@ -78,6 +79,7 @@ def render_wavelet_analysis(datasets: dict, info: dict, subsample_pts: int):
     bar = control_row()
     key = pick_dataset(bar, keys, "wav_dataset")
     df = lines[key]
+    show_notice(df)
     info = dataset_info(df, info)
     comps = vector_components(df)
     col = pick_variable(bar, df, "wav_col", variable_order(df, "Trace"), len(keys))

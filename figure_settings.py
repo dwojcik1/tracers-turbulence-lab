@@ -421,7 +421,8 @@ def _same_color_range(heat: list):
             lo, hi = min(t.zmin for t in members), max(t.zmax for t in members)
             for t in members:
                 t.zmin, t.zmax = lo, hi
-                t.colorbar.update(_decade_ticks(lo, hi))
+                if t.meta != 'linear':
+                    t.colorbar.update(_decade_ticks(lo, hi))
 
 
 def _repeats(heat: list) -> bool:
@@ -430,7 +431,7 @@ def _repeats(heat: list) -> bool:
 
 
 def _set_colors(traces: list, lo_txt: str, hi_txt: str) -> list:
-    """Limits of a color bar, typed as values (the colors show their logarithm)."""
+    """Limits of a color bar, typed as values. On a logarithmic scale the colors show their logarithm."""
     problems = []
     for t in traces:
         lims = [t.zmin, t.zmax]
@@ -440,7 +441,9 @@ def _set_colors(traces: list, lo_txt: str, hi_txt: str) -> list:
             what = f"Color {'Max' if j else 'Min'}"
             try:
                 v = parse_number(txt)
-                if v > 0:
+                if t.meta == 'linear':
+                    lims[j] = v
+                elif v > 0:
                     lims[j] = float(np.log10(v))
                 else:
                     problems.append(f"{what} must be above zero, the color scale is logarithmic")
@@ -451,6 +454,8 @@ def _set_colors(traces: list, lo_txt: str, hi_txt: str) -> list:
         elif lims != [t.zmin, t.zmax]:
             from plots import _decade_ticks
             t.zmin, t.zmax = lims
+            if t.meta == 'linear':
+                continue
             if lims[1] - lims[0] >= 1:
                 t.colorbar.update(_decade_ticks(*lims))
             else:                                   # less than a decade: plain numbers

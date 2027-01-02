@@ -10,7 +10,7 @@ from ui.controls import clamp_state, control_row, options_button, pick_dataset, 
 from ui.datasets import (cadence_of, column_symbol, interval_statistics, interval_title, line_datasets, probe_name,
                          title_span, valid_datasets, variable_order, vector_components)
 from ui.drawing import on_uniform_grid
-from ui.messages import show_problem
+from ui.messages import show_notice, show_problem
 from ui.plot_state import details_area, show_figure, show_notes, widget_key
 
 
@@ -64,6 +64,7 @@ def render_pdf_analysis(datasets: dict, info: dict, subsample_pts: int):
     bar = control_row()
     key = pick_dataset(bar, keys, "pdf_dataset")
     df = lines[key]
+    show_notice(df)
     col = pick_variable(bar, df, "pdf_col", variable_order(df), len(keys))
     quantity = bar.segmented_control("Quantity", ["Values", "Increments"], default="Values", key=widget_key("pdf_quantity"),
                                      required=True, help="Increments δx(τ) = x(t + τ) − x(t); their PDFs grow heavy "

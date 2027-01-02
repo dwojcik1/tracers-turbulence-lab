@@ -6,7 +6,7 @@ Open it at https://tracers-turbulence-lab.streamlit.app. The [MMS Turbulence Lab
 
 ## Data
 
-The app reads level 2 data from [CDAWeb](https://cdaweb.gsfc.nasa.gov). A daily file holds 20 to 460 MB, so CDAWeb cuts out the chosen time range and only that is downloaded.
+A daily file of TRACERS holds 10 to 500 MB, so the app downloads only the chosen time range. It asks the [TRACERS portal](https://tracers-portal.physics.uiowa.edu) of the University of Iowa first, which was the fastest in our tests and has the most data. When the portal does not answer or has no data, the app asks the [SPDF archive](https://spdf.gsfc.nasa.gov/pub/data/tracers/) of NASA and then [CDAWeb](https://cdaweb.gsfc.nasa.gov).
 
 | Instrument | Quantity | Public data |
 | --- | --- | --- |
@@ -16,14 +16,16 @@ The app reads level 2 data from [CDAWeb](https://cdaweb.gsfc.nasa.gov). A daily 
 | ACE | Electron energy spectra | every 50 ms in the region of interest |
 | ACI | Ion energy spectra | every 0.3 s in the region of interest |
 | MAGIC | DC magnetic field of a technology test | 16 samples/s, TRACERS 2 |
+| ACE, level 3 | Electrons by energy and pitch angle | every 50 ms in the region of interest |
+| WNA, level 3 | Spectra, polarization, wave normal angle and Poynting flux | 20 Hz to 1 kHz, TRACERS 2 |
 
-Orbits come from [SSCWeb](https://sscweb.gsfc.nasa.gov), the solar wind from 1-min OMNI, and the times of the passes from the region of interest (ROI) lists of the University of Iowa. The form shows the passes of a day and the instruments with data on it. You can also plot the orbits or upload a CDF file of your own.
+Orbits come from [SSCWeb](https://sscweb.gsfc.nasa.gov) or the MSC files, the solar wind from 1-min OMNI, and the planned passes from the region of interest (ROI) lists of the University of Iowa. The form shows the passes of a day, how long each spacecraft really recorded in them, and the instruments with data. You can also plot the orbits or upload a CDF file of your own.
 
-The files of the first example event, a cusp pass of TRACERS 2 on 22 December 2025, come with the app in `assets/example`, so it opens at once and also while CDAWeb is down.
+The data of the first example event, a cusp pass of TRACERS 2 on 22 December 2025, come with the app in `assets/example`, so it opens at once.
 
 ## Analysis
 
-The event overview puts electrons, ions, the field perturbation and the power of magnetic and electric waves of one pass under each other. Another page shows the place of both spacecraft in magnetic latitude and local time, the time between them, and the solar wind upstream.
+The event overview puts electrons, ions, the field perturbation and the power of magnetic and electric waves of one pass under each other, and the level 3 pitch angles, wave normal angle and ellipticity on request. Another page shows the place of both spacecraft in magnetic latitude and local time, the time between them, the solar wind upstream, and the measured field against IGRF-14 and the Tsyganenko T96 model. The plasma parameters are moments of the precipitating electrons and ions: density, temperature, energy flux and mean energy.
 
 Power spectra use the Welch method. Their power-law ranges are found automatically, set by hand or searched by slope. There is also a Morlet wavelet spectrogram, and the variance anisotropy and compressibility of the magnetic field. The gyrofrequencies of O⁺, He⁺ and H⁺ follow from IGRF-14 at the spacecraft.
 
@@ -33,12 +35,15 @@ Figures can be sized for a journal column and saved as PNG or JPEG at 600 dpi, o
 
 ## Good to know before you use the results
 
+The app repeats these points, in a line, where the data are used.
+
 - The MAG files are marked as preliminary by the instrument team. A tone at the spin period of 6 s remains in some intervals.
-- MSC and EFI waveforms are divided by the response of the sensor given in the files, from 3 Hz and 8 Hz up. Lower frequencies are filtered out. Between 3 and 7 Hz MSC gives 1.0 to 1.5 times the power of MAG in the three active passes compared.
+- MSC and EFI waveforms are divided by the response of the sensor given in the files, from 3 Hz and 8 Hz up. Lower frequencies are filtered out. The first and last 2 s of a pass (0.75 s for EFI) are cut, because the correction fails there. Between 3 and 7 Hz MSC gives 0.9 to 1.5 times the power of MAG in the four passes compared, and its spectra agree to 0.5 % with those of the level 3 wave analysis. Back-orbit snapshots that the MSC team flags as clipped are left out; for clipped packets inside a pass the app shows a note.
 - MAGIC differs from MAG by hundreds of nT and has strong spin tones. Use it where MAG has no data, and not for weak fluctuations.
-- The noise levels in the spectra were measured for this app in quiet data of TRACERS 2. They are not values of the instrument teams.
-- There are no public plasma moments yet, so the app has no plasma parameters, no energy cascade rate and no names for the spectral ranges.
+- The noise levels in the spectra were measured for this app in quiet data of TRACERS 2. They are not values of the instrument teams. No slopes are fitted to a spectrum at that level.
+- No public product gives the density of the cold plasma around the spacecraft, or its flow velocity. The app therefore has no Alfvén speed, inertial lengths, energy cascade rate or names for the spectral ranges.
 - A spectrum measured at 7.6 km/s mixes structures at rest with waves. Turning frequency into wavelength assumes the former.
+- The power in the level 3 wave analysis is two-sided in the files. The app doubles it, so that it compares with the other spectra.
 - The absolute ion flux of ACI is known to a factor of 2 or more, according to its team.
 
 ## Run it on your computer
@@ -52,7 +57,7 @@ uv run streamlit run streamlit_app.py
 
 Downloads are kept in `.cache`, up to 2 GB; set `TRACERS_DATA_DIR` to use another folder.
 
-The app starts in `streamlit_app.py`. `views/` has one file per page, `ui/` the controls and forms the pages share, and `session/` the loaded data. The analysis is in `physics.py`, the figures in `plots.py` and `figure_settings.py`, and the data access, with the list of instruments, in `tracers_data.py`.
+The app starts in `streamlit_app.py`. `views/` has one file per page, `ui/` the controls and forms the pages share, and `session/` the loaded data. The analysis is in `physics.py`, the figures in `plots.py` and `figure_settings.py`, the instruments and the loader in `tracers_data.py`, and the download from the three servers in `sources.py` and `remote_cdf.py`.
 
 ## Citation
 
@@ -68,4 +73,4 @@ The code is open source under the [Apache License 2.0](LICENSE). The files of ot
 
 I thank Dr. David G. Sibeck and Dr. John C. Dorelli for sponsoring my research at NASA Goddard Space Flight Center (GSFC).
 
-We thank the TRACERS mission team, led by the University of Iowa and supported by NASA's Heliophysics Explorers Program, for the data used in this study, which were obtained from the SPDF archive.
+We thank the TRACERS mission team, led by the University of Iowa and supported by NASA's Heliophysics Explorers Program, for the data used in this study, which were obtained from CDAWeb, the SPDF archive and the TRACERS portal. The level 3 wave analysis was computed by the team with PRASSADCO (Santolík et al. 2003).

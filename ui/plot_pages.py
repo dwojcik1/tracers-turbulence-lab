@@ -20,6 +20,7 @@ PAGE_TITLES = {
     'render_overview': "Event Overview",
     'render_time_series_analysis': "Time Series",
     'render_summary_analysis': "Data Quality and Statistics",
+    'render_plasma_page': "Plasma Parameters",
     'render_context_page': "Location and Solar Wind",
     'render_psd_analysis': "Power Spectral Density (PSD)",
     'render_wavelet_analysis': "Wavelet Spectrogram",
@@ -32,7 +33,7 @@ PAGE_TITLES = {
 
 # Pages that can show several plots one under another. True: the page works on a spacecraft and interval, so a
 # second plot needs a second spacecraft or interval
-_REPEATABLE = {'render_overview': False,
+_REPEATABLE = {'render_overview': False, 'render_plasma_page': True,
                'render_psd_analysis': False, 'render_wavelet_analysis': False, 'render_pdf_analysis': False,
                'render_sf_analysis': False, 'render_phase_analysis': False,
                'render_pvi_analysis': False}

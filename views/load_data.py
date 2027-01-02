@@ -13,7 +13,7 @@ from ui.upload_form import render_upload_form
 APP_NAME = "TRACERS Turbulence Lab"
 APP_LEDE = (
     "Turbulence diagnostics for data of NASA's TRACERS mission, two spacecraft that cross the polar cusps in low Earth orbit. "
-    "Choose an instrument and a pass, load it from CDAWeb, then open any page in the sidebar."
+    "Choose an instrument and a pass, then open any page in the sidebar."
 )
 
 
@@ -48,7 +48,7 @@ def render_data_loader():
         if c2.button("Back to Analysis", width="stretch"):
             go_to('ts')
 
-    defaults = {"probes": ['2'], "inst_key": 'mag', "start_date": date(2025, 12, 22), "end_date": date(2025, 12, 22),
+    defaults = {"probes": ['2'], "level": 'L2', "inst_key": 'mag', "start_date": date(2025, 12, 22), "end_date": date(2025, 12, 22),
                 "start_time": dtime(20, 9, 28), "end_time": dtime(20, 16, 8), "orb_probes": list(SPACECRAFT)}
     for k, v in defaults.items():
         st.session_state.setdefault(k, v)
@@ -68,7 +68,7 @@ def render_data_loader():
         f"""
         <div class="ack">
             We thank the TRACERS mission team, led by the University of Iowa and supported by NASA's Heliophysics Explorers
-            Program, for the data used here, which are obtained from the SPDF archive.
+            Program, for the data used here, which are obtained from CDAWeb, the SPDF archive and the TRACERS portal.
             <a href="https://doi.org/10.1007/s11214-025-01184-4" target="_blank">Miles et al. 2025, Space Sci. Rev.</a>
             <p class="author">Built by <a href="https://dwojcik1.github.io" target="_blank">Dariusz A. Wójcik</a>.
             Last updated {_last_updated()}.</p>
@@ -94,7 +94,7 @@ def _render_citation():
         st.code(f"Wójcik, D. A. ({year}). {APP_NAME} [Computer software]. {link}", language=None, wrap_lines=True)
         st.caption("Sentence for the acknowledgements, methods or data availability section")
         st.code(f"Figures and analysis were made with the {APP_NAME} (Wójcik, {year}; {link}), which reads TRACERS data "
-                "from CDAWeb.", language=None, wrap_lines=True)
+                "from CDAWeb, SPDF and the TRACERS portal of the University of Iowa.", language=None, wrap_lines=True)
         st.caption("BibTeX")
         st.code(f"@software{{wojcik_tracers_turbulence_lab,\n  author  = {{W{{\\'o}}jcik, Dariusz A.}},\n"
                 f"  title   = {{{APP_NAME}}},\n  year    = {{{year}}},\n{field}  url     = {{{APP_URL}}},\n"

@@ -8,6 +8,7 @@ import streamlit as st
 from session.request import request_summary
 from ui.controls import page_head
 from ui.datasets import cadence_of, is_magnitude, is_position, line_datasets, valid_datasets, vector_components
+from ui.messages import show_notice
 from ui.plot_pages import PAGE_TITLES
 from ui.text import duration_text
 
@@ -19,6 +20,7 @@ def render_summary_analysis(datasets: dict, info: dict, subsample_pts: int):
     menu = page_head(PAGE_TITLES['render_summary_analysis'])
     tables = {}
     valid = valid_datasets(datasets)
+    show_notice(*valid.values())
     st.markdown("## Data Coverage")
     rows = []
     for k, df in valid.items():
@@ -34,7 +36,7 @@ def render_summary_analysis(datasets: dict, info: dict, subsample_pts: int):
     st.caption("A gap is a step longer than 1.5 times the median cadence. Coverage is the fraction of the "
                "interval with data.")
 
-    vectors = {k: df for k, df in line_datasets(valid).items() if len(vector_components(df)) == 3 and not is_position(df)}
+    vectors = {k: df for k, df in line_datasets(valid).items() if len(vector_components(df)) >= 2 and not is_position(df)}
     if vectors:
         st.markdown("## Fluctuations of Vector Fields")
         rows = []
@@ -56,7 +58,7 @@ def render_summary_analysis(datasets: dict, info: dict, subsample_pts: int):
             unit = df.attrs.get('unit', '')
             rows.append({'Dataset': k, 'Mean |⟨x⟩|': f"{b0:.4g} {unit}", 'δ RMS': f"{db:.4g} {unit}",
                          'δ / |⟨x⟩|': f"{db / b0:.3g}" if b0 else "n/a",
-                         'Variance ratios λ₁/λ₂, λ₂/λ₃': f"{eig[2] / eig[1]:.2g}, {eig[1] / eig[0]:.2g}",
+                         'Variance ratios λ₁/λ₂, λ₂/λ₃': ", ".join(f"{a / b:.2g}" for a, b in zip(eig[:0:-1], eig[-2::-1])),
                          'Min. variance vs mean': f"{ang:.0f}°",
                          'τ_c': f"{tau_c:.3g} s" if np.isfinite(tau_c) else "> interval",
                          'T / τ_c': f"{len(v) * dt / tau_c:.0f}" if np.isfinite(tau_c) else "< 1",

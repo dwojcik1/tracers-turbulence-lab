@@ -10,6 +10,7 @@ from ui.controls import clamp_state, control_row, number_box, pick_dataset
 from ui.datasets import (cadence_of, dataset_line, interval_title, is_position, line_datasets, probe_name,
                          title_span, vector_components)
 from ui.drawing import on_uniform_grid, subsample
+from ui.messages import show_notice
 from ui.plot_state import details_area, plot_suffix, show_figure, widget_key
 from ui.text import table_html
 
@@ -27,6 +28,7 @@ def render_pvi_analysis(datasets: dict, info: dict, subsample_pts: int):
     bar = control_row()
     key = pick_dataset(bar, keys, "pvi_dataset")
     df = vec[key]
+    show_notice(df)
     dt = cadence_of(df)
     comps = vector_components(df)
     max_lag = max(2, min(len(df) // 10, int(round(10.0 / dt)) if dt > 0 else 100))

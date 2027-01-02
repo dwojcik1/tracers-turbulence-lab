@@ -11,7 +11,7 @@ from session.products import load_product
 from session.request import (TIME_FORMAT, common_value, interval_text, item_label, request_from_link,
                              request_problems, share_params)
 from session.timing import timed
-from tracers_data import MISSION_START, craft, prefetch, product_label
+from tracers_data import INSTRUMENTS, MISSION_START, craft, prefetch, product_label
 
 
 def open_link():
@@ -176,5 +176,5 @@ def _fill_form(it: dict):
     S = st.session_state
     a, b = (datetime.strptime(t, TIME_FORMAT) for t in it['trange'])
     S["start_date"], S["start_time"], S["end_date"], S["end_time"] = a.date(), a.time(), b.date(), b.time()
-    S["probes"], S["inst_key"] = [it['probe']], it['inst']
+    S["probes"], S["inst_key"], S["level"] = [it['probe']], it['inst'], INSTRUMENTS[it['inst']].level
     S[f"product_{it['inst']}"], S[f"coord_{it['inst']}_{it['product']}"] = it['product'], it['coord']
