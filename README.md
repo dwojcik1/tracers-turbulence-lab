@@ -57,7 +57,7 @@ uv run streamlit run streamlit_app.py
 
 Downloads are kept in `.cache`, up to 2 GB; set `TRACERS_DATA_DIR` to use another folder.
 
-The app starts in `streamlit_app.py`. `views/` has one file per page, `ui/` the controls and forms the pages share, and `session/` the loaded data. The analysis is in `physics.py`, the figures in `plots.py` and `figure_settings.py`, the instruments and the loader in `tracers_data.py`, and the download from the three servers in `sources.py` and `remote_cdf.py`.
+The app starts in `streamlit_app.py`. `views/` has one file per page, `ui/` the controls and forms the pages share, and `session/` the loaded data. The physics, the figures, the export and the access to servers come from [sunearthlab](https://github.com/dwojcik1/sunearthlab), the package these mission apps share. What belongs to this mission alone is in `mission.py`, the response of the wave sensors in `wave_sensors.py`, and the instruments and the loader in `tracers_data.py`.
 
 ## Citation
 

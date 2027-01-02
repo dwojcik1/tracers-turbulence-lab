@@ -4,10 +4,11 @@ What exists on a day: the instruments with data and the passes through the regio
 
 import streamlit as st
 
-from errors import LOAD_ERRORS, explained
+from sunearthlab.errors import LOAD_ERRORS, explained
+from sunearthlab.ui.messages import show_problem
+
 from session.products import inventory_of_day, passes_of_day, waveforms_of_day
 from tracers_data import INSTRUMENTS, SPACECRAFT, craft
-from ui.messages import show_problem
 
 
 def _pick_pass(table_key: str, rows_key: str):

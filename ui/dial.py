@@ -16,7 +16,7 @@ def _xy(mlat, mlt) -> tuple:
 def polar_dial(tracks: list, south: bool, title: str = '', edge: float = 40.0, height: int = 560):
     """Tracks over one polar cap. tracks: [(name, color, track(), interval or None)]; the interval is drawn thick."""
     import plotly.graph_objects as go
-    from plots import lab_style
+    from sunearthlab.plots import lab_style
     fig = go.Figure()
     reach = 90 - edge
     circle = np.linspace(0, 24, 241)

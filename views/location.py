@@ -6,16 +6,16 @@ against a model.
 import numpy as np
 import streamlit as st
 
-from errors import LOAD_ERRORS, explained
+from sunearthlab.errors import LOAD_ERRORS, explained
+from sunearthlab.ui.messages import show_problem
+
 from session.field import model_field
 from session.products import load_product
-from session.positions import (OMNI_PAD_H, clock_angle, cone_angle, middle_mlt, separation, solar_wind, track,
-                               upstream)
+from session.positions import OMNI_PAD_H, clock_angle, cone_angle, middle_mlt, separation, solar_wind, track, upstream
 from session.request import interval_text
 from tracers_data import SPACECRAFT, craft
 from ui.controls import control_row, page_head, server_only
 from ui.dial import CRAFT_COLORS, polar_dial
-from ui.messages import show_problem
 from ui.plot_pages import PAGE_TITLES, beside_figure
 from ui.plot_state import show_figure, show_notes, widget_key
 
@@ -51,7 +51,7 @@ def _num(v, f: str) -> str:
 
 def _place_table(places: dict, trange: tuple) -> str:
     """One column per spacecraft."""
-    from physics import gyrofrequencies
+    from sunearthlab.physics import gyrofrequencies
     columns = {}
     for p, place in places.items():
         b = model_field(p, trange)
@@ -121,7 +121,7 @@ def _wind_rows(med) -> list:
 def _render_solar_wind(trange: tuple):
     """The solar wind around the interval, with its medians beside it."""
     import pandas as pd
-    from plots import plot_stack
+    from sunearthlab.plots import plot_stack
     try:
         with st.spinner("Loading OMNI solar wind"):
             o = solar_wind(trange)
@@ -164,7 +164,7 @@ _MODEL_STEP = '10s'          # the model changes slowly along the orbit
 def _model_field(probe: str, trange: tuple):
     """(times, |B| of IGRF, external field of T96 in SM or None without solar wind data, drivers)."""
     import pandas as pd
-    from physics import igrf_nec, t96_external
+    from sunearthlab.physics import igrf_nec, t96_external
     from tracers_data import position_at
     times = pd.date_range(trange[0], trange[1], freq=_MODEL_STEP).as_unit('ns')
     times = times[::int(np.ceil(len(times) / 400))]
@@ -178,8 +178,8 @@ def _model_field(probe: str, trange: tuple):
 
 def _render_model_field(trange: tuple):
     """|B| against IGRF, and the perturbation against the field of the magnetospheric currents in T96."""
-    from physics import T96_VALID
-    from plots import plot_stack
+    from sunearthlab.physics import T96_VALID
+    from sunearthlab.plots import plot_stack
     try:
         with st.spinner("Computing the model field"):
             times, igrf, external, drivers = _model_field('2', trange)

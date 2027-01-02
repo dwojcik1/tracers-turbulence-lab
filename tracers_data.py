@@ -9,7 +9,6 @@ import hashlib
 import io
 import logging
 import os
-import pickle
 import re
 import time
 from contextlib import contextmanager
@@ -19,9 +18,8 @@ from datetime import date
 import numpy as np
 import pandas as pd
 
-import sources
-from errors import DamagedFile, DataError, NoData, Unreachable
-from sources import Archive
+from sunearthlab import cache, solar_wind, sources
+from sunearthlab.errors import DamagedFile, DataError, NoData, Unreachable
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +31,9 @@ MISSION_START = date(2025, 8, 4)        # first public data
 R_E_KM = 6371.2
 
 SSCWEB = "https://sscweb.gsfc.nasa.gov/WS/sscr/2/locations"
-ROI_LIST = sources.IOWA + "/ancillary/TS{0}/events/roi_intervals/ts{0}_roi-list.csv"
+IOWA = "https://tracers-portal.physics.uiowa.edu"
+sources.add_server('iowa', "the TRACERS portal in Iowa", 'uiowa.')
+ROI_LIST = IOWA + "/ancillary/TS{0}/events/roi_intervals/ts{0}_roi-list.csv"
 
 SPACECRAFT = {'1': 'TRACERS 1', '2': 'TRACERS 2'}
 LEVELS = {'L2': "Level 2, calibrated", 'L3': "Level 3, derived"}
@@ -44,6 +44,14 @@ COORDS = {
 WAVEFORM_HZ, PACKET = 2048.0, 1024          # MSC and EFI send packets of 0.5 s
 PACKET_DELAY_NS = 77_000                    # from the time of a packet to its first sample, the same for both
 CLIPPED = 32                                # bit of the MSC flag: signal at the limit of the sensor
+
+
+@dataclass(frozen=True)
+class Archive:
+    """Where the daily files of a product are. {p} is the spacecraft, {d} a date."""
+    spdf: str                        # folder at SPDF below tracers/tracers{p}, with one folder a year in it
+    name: str                        # regular expression for the middle of the file name
+    iowa: str = ''                   # folder at Iowa, '' when it is not there
 
 
 @dataclass(frozen=True)
@@ -157,14 +165,6 @@ def _cache_path(folder: str, name: str) -> str:
     return os.path.join(path, name)
 
 
-def _write(path: str, content: bytes):
-    """Write a file in one step, so that another session never reads half of it."""
-    part = f"{path}.{os.getpid()}.{time.time_ns()}.part"
-    with open(part, 'wb') as f:
-        f.write(content)
-    os.replace(part, path)
-
-
 def _trim_cache(folder: str):
     """Delete the files used longest ago beyond CACHE_BYTES."""
     root = os.path.join(CACHE_DIR, folder)
@@ -186,35 +186,31 @@ def _trim_cache(folder: str):
         total -= size
 
 
-def _unpickled(path: str):
-    """The content of a cache file, or None when it is damaged. It is deleted then, and the data are loaded again."""
-    try:
-        with open(path, 'rb') as f:
-            return pickle.load(f)
-    except Exception:      # a damaged pickle can raise any error, see the documentation of pickle
-        log.warning("Damaged cache file deleted: %s", path, exc_info=True)
-        os.unlink(path)
-        return None
-
-
 def _cached_days(folder: str, name: str, start, end, fetch, changes_for_days: int) -> list:
-    """fetch(day) for every UTC day of [start, end], kept on disk. Days younger than changes_for_days are fetched again
-    after 12 hours, since their data still change."""
-    out = []
-    day = pd.Timestamp(start).normalize()
-    while day <= pd.Timestamp(end):
-        path = _cache_path(folder, f"{name}_{day:%Y%m%d}.pkl")
-        recent = (pd.Timestamp.now('UTC').tz_localize(None) - day).days < changes_for_days
-        fresh = os.path.exists(path) and (not recent or time.time() - os.path.getmtime(path) < 12 * 3600)
-        df = _unpickled(path) if fresh else None
-        if df is None:
-            df = fetch(day)
-            if df is not None:
-                _write(path, pickle.dumps(df))
-        if df is not None:
-            out.append(df)
-        day += pd.Timedelta(days=1)
-    return out
+    return cache.days(os.path.join(CACHE_DIR, folder), name, start, end, fetch, changes_for_days)
+
+
+# Daily files at SPDF and Iowa
+
+def _daily_file(where: str, archive: Archive, probe: str, day: pd.Timestamp) -> str:
+    """Address of the newest version of a daily file, or '' when there is none."""
+    if where == 'spdf':
+        folder = f"{sources.SPDF}/tracers/tracers{probe}/{archive.spdf}/{day:%Y}/"
+    elif archive.iowa:
+        folder = f"{IOWA}/{archive.iowa.format(p=probe, d=day)}/"
+    else:
+        return ''
+    return sources.newest(folder, rf"ts{probe}_{archive.name}_{day:%Y%m%d}_v[\d.]+\.cdf")
+
+
+def _from_archive(where: str, archive: Archive, probe: str, axis: str, variables: tuple, t0: pd.Timestamp, t1: pd.Timestamp,
+                  per_record: dict = {}) -> dict:
+    """Variables of an interval from the daily files of SPDF or Iowa."""
+    days = pd.date_range(t0.normalize(), t1 - pd.Timedelta(nanoseconds=1), freq='D')
+    urls = [url for day in days if (url := _daily_file(where, archive, probe, day))]
+    if not urls:
+        raise NoData(f"{sources.NAMES[where]} has no file of this day")
+    return sources.from_files(urls, axis, variables, sources.tt2000(t0), sources.tt2000(t1), per_record)
 
 
 # Download
@@ -261,10 +257,10 @@ def _download(inst: str, product: str, probe: str, coord: str, t0: pd.Timestamp,
     axis, variables, more = _variables(inst, product, probe, coord)
     whole = {'per_record': {variables[0]: PACKET}} if inst == 'efi' else {}
     if inst in ('msc', 'efi'):               # the ends are lost in the correction for the sensor, and a packet lasts 0.5 s
-        from physics import edge_seconds
+        from wave_sensors import edge_seconds
         margin = pd.Timedelta(seconds=edge_seconds(spec.short) + 0.5)
         t0, t1 = t0 - margin, t1 + margin
-    archives = [(w, lambda w=w: sources.from_archive(w, spec.archive, probe, axis, variables + more, t0, t1, **whole))
+    archives = [(w, lambda w=w: _from_archive(w, spec.archive, probe, axis, variables + more, t0, t1, **whole))
                 for w in ('iowa', 'spdf') if w == 'spdf' or spec.archive.iowa]
     service = [('cdaweb', lambda: sources.from_cdaweb(f"TS{probe}_{spec.dataset}", variables, t0, t1))] if spec.dataset else []
     where, data = sources.first_answer(archives + service)
@@ -287,7 +283,7 @@ def fetch(inst: str, product: str, probe: str, coord: str, trange) -> dict:
     except NoData as e:
         asked = "SPDF" if not INSTRUMENTS[inst].archive.iowa else "the TRACERS portal in Iowa or at SPDF"
         raise NoData(f"no {INSTRUMENTS[inst].short} data of {craft(probe)} in this interval at {asked}") from e
-    _write(_cache_path('data', os.path.basename(path)), sources.packed(data))
+    cache.write(_cache_path('data', os.path.basename(path)), sources.packed(data))
     _trim_cache('data')
     return data
 
@@ -361,7 +357,7 @@ def _waveform(data: dict, axis: str, name: str, product: str, trange, short: str
     Clipped packets of a pass stay: few samples in them are cut off, and they hold the strongest fluctuations, without
     which the power can be three times too low. A clipped back-orbit snapshot is left out, since nothing around it tells
     whether it is a signal."""
-    from physics import edge_seconds, remove_response
+    from wave_sensors import edge_seconds, remove_response
     dt = 1 / WAVEFORM_HZ
     y, clipped = _values(data[name]), np.empty(0, dtype=np.int64)
     if axis in data:                 # one time for each packet
@@ -459,9 +455,9 @@ def _wave_analysis(data: dict, probe: str, trange) -> dict:
     """Spectrograms of the level 3 wave analysis. Its power is for positive and negative frequencies; twice that is the
     one-sided power used everywhere else in the app (the two then agree to 0.5 % with the spectra of MSC and EFI). Angles and polarization are left out where the magnetic power is not
     above the quiet level of MSC: they are random there."""
-    from physics import noise_spectrum
+    from mission import noise_of
     pre, t, freqs, out = f"ts{probe}_l3_wna_", _epoch(data['Epoch']), _values(data['Frequency']).ravel(), {}
-    weak = 2 * _values(data[f"{pre}bsum"]) < 3 * noise_spectrum('MSC', freqs, 3) if f"{pre}bsum" in data else None
+    weak = 2 * _values(data[f"{pre}bsum"]) < 3 * noise_of('MSC', freqs, 3) if f"{pre}bsum" in data else None
     for key, (name, label, unit, log_values) in _WNA.items():
         if pre + key not in data:
             continue
@@ -475,7 +471,7 @@ def _wave_analysis(data: dict, probe: str, trange) -> dict:
 
 def _magic(data: dict, names: tuple, product: str, coord: str, probe: str, trange) -> tuple:
     """MAGIC without the samples its team flags: magnetic torquers on, or no final attitude."""
-    from physics import igrf_nec, nec_to_fac
+    from sunearthlab.physics import igrf_nec, nec_to_fac
     t, y, flag = _epoch(data['Epoch']), _values(data[names[0]]), np.asarray(data[names[1]]).ravel()
     y[flag != 0] = np.nan
     if not np.isfinite(y).any():
@@ -499,7 +495,7 @@ def load(inst: str, product: str, probe: str, trange, coord: str) -> dict:
 
     Returns {name: DataFrame}; every frame carries attrs kind ('vector' or 'spectrogram'), label, unit, coord, inst,
     instrument, product, probe, level, source and, for the wave sensors, lowest_hz and clipped (packets at the limit of the sensor)."""
-    from physics import RESPONSE
+    from wave_sensors import RESPONSE
     spec = INSTRUMENTS[inst]
     if product not in spec.products:
         raise DataError(f"unknown {spec.short} product '{product}'")
@@ -551,7 +547,7 @@ def day_inventory(day: str) -> dict:
         answers = []
         for where in ('iowa', 'spdf'):
             try:
-                if sources.daily_file(where, INSTRUMENTS[key[0]].archive, key[1], date_):
+                if _daily_file(where, INSTRUMENTS[key[0]].archive, key[1], date_):
                     return True
                 answers.append(False)
             except Unreachable as e:
@@ -572,7 +568,7 @@ def wave_stretches(probe: str, day: str) -> list:
         axis = _variables(inst, 'roi', probe, 'tscs')[0]
         for where in ('iowa', 'spdf'):
             try:
-                url = sources.daily_file(where, INSTRUMENTS[inst].archive, probe, d0)
+                url = _daily_file(where, INSTRUMENTS[inst].archive, probe, d0)
                 if url:
                     t = _epoch(np.sort(sources.remote(url).read(axis).ravel()))
                     return [(pd.Timestamp(int(t[a])), pd.Timestamp(int(t[b - 1]))) for a, b in stretches(t, 2.0) if t[b - 1] - t[a] > 60e9]
@@ -588,7 +584,7 @@ def roi_list(probe: str) -> pd.DataFrame:
     path = _cache_path('roi', f"ts{probe}.csv")
     if not os.path.exists(path) or time.time() - os.path.getmtime(path) > 12 * 3600:
         try:
-            _write(path, sources.get(ROI_LIST.format(probe)).content)
+            cache.write(path, sources.get(ROI_LIST.format(probe)).content)
         except DataError as e:
             if not os.path.exists(path):
                 raise Unreachable("the list of passes at the University of Iowa could not be reached",
@@ -628,7 +624,7 @@ def _orbit_from_msc(where: str, probe: str, day: pd.Timestamp) -> pd.DataFrame:
     """The positions written with the MSC packets: radius, colatitude and longitude. Minutes farther than 3 minutes from
     a packet are left out."""
     from scipy.interpolate import CubicSpline
-    url = sources.daily_file(where, INSTRUMENTS['msc'].archive, probe, day)
+    url = _daily_file(where, INSTRUMENTS['msc'].archive, probe, day)
     if not url:
         raise NoData("no MSC file of this day to take the orbit from")
     with _reading("the orbit in the MSC file"):
@@ -676,7 +672,7 @@ def position_at(probe: str, t_ns: np.ndarray) -> np.ndarray:
 
 def positions(probe: str, start, end, coord: str) -> pd.DataFrame:
     """Position in R_E as a dataset of the app, one sample a minute and at least the two ends of the interval."""
-    from physics import geo_to
+    from sunearthlab.physics import geo_to
     df = orbit(probe, start, end)
     inside = df.loc[pd.Timestamp(start).ceil('min'):pd.Timestamp(end).floor('min')]
     df = inside if len(inside) > 1 else df
@@ -689,7 +685,7 @@ def positions(probe: str, start, end, coord: str) -> pd.DataFrame:
 
 def magnetic_place(df: pd.DataFrame) -> pd.DataFrame:
     """Magnetic latitude (°), magnetic local time (h) and altitude (km) of an orbit from orbit()."""
-    from physics import geo_to
+    from sunearthlab.physics import geo_to
     x, y, z = geo_to('sm', df.index.values, df.to_numpy()).T
     r = np.sqrt(x * x + y * y + z * z)
     return pd.DataFrame({'mlat': np.degrees(np.arcsin(z / r)), 'mlt': (12 + np.degrees(np.arctan2(y, x)) / 15) % 24,
@@ -698,50 +694,9 @@ def magnetic_place(df: pd.DataFrame) -> pd.DataFrame:
 
 # OMNI solar wind, for the page on the location
 
-# 1-min OMNI, time-shifted to the bow shock nose (King and Papitashvili 2005)
-OMNI_VARS = {
-    'F': 'B', 'BX_GSE': 'Bx', 'BY_GSM': 'By_GSM', 'BZ_GSM': 'Bz_GSM', 'flow_speed': 'V', 'proton_density': 'n',
-    'Pressure': 'Pdyn', 'Mach_num': 'M_A', 'SYM_H': 'SYM_H', 'AE_INDEX': 'AE',
-}
-_OMNI_FILL = {'n': 999, 'Pdyn': 99, 'M_A': 999}
-
-
-def _omni_from_spdf(day: pd.Timestamp) -> dict:
-    """A day of the monthly OMNI file."""
-    folder = f"{sources.SPDF}/omni/omni_cdaweb/hro_1min/{day:%Y}/"
-    names = [n for n in sources.listing(folder) if n.startswith(f"omni_hro_1min_{day:%Y%m}01_v")]
-    if not names:
-        raise NoData("SPDF has no OMNI file of this month")
-    zero = 62_167_219_200_000.0 + day.value / 1e6            # CDF_EPOCH counts milliseconds from the year 0
-    return sources.cut(sources.remote(folder + names[-1]), 'Epoch', tuple(OMNI_VARS), zero, zero + 86_399_999)
-
-
-def _omni_day(day: pd.Timestamp):
-    """One UTC day of 1-min OMNI, fill values as NaN; None if not published."""
-    import cdflib
-    try:
-        data = sources.first_answer([('spdf', lambda: _omni_from_spdf(day)), (
-            'cdaweb', lambda: sources.from_cdaweb('OMNI_HRO_1MIN', tuple(OMNI_VARS), day, day + pd.Timedelta(days=1)))])[1]
-    except NoData:
-        return None
-    if not data:
-        return None
-    cols = {}
-    for var, name in OMNI_VARS.items():
-        v = _values(data[var])
-        v[np.abs(v) >= _OMNI_FILL.get(name, 9999)] = np.nan           # fill values are runs of 9s
-        cols[name] = v
-    return pd.DataFrame(cols, index=pd.DatetimeIndex(cdflib.cdfepoch.to_datetime(data['Epoch']), name='time'))
-
-
 def load_omni(start, end) -> pd.DataFrame:
-    """1-min OMNI for [start, end]. OMNI fills in late, so the last 60 days are fetched again after 12 hours."""
-    frames = _cached_days('omni', 'omni_1min', start, end, _omni_day, 60)
-    if not frames:
-        return pd.DataFrame({c: pd.Series(dtype='float64') for c in OMNI_VARS.values()},
-                            index=pd.DatetimeIndex([], name='time'))
-    df = pd.concat(frames).sort_index()
-    return df[~df.index.duplicated()].loc[pd.Timestamp(start):pd.Timestamp(end)]
+    """1-min OMNI for [start, end]."""
+    return solar_wind.load(start, end, os.path.join(CACHE_DIR, 'omni'))
 
 
 # Uploaded CDF files

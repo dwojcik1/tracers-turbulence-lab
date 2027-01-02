@@ -5,10 +5,11 @@ Data Quality and Statistics.
 import numpy as np
 import streamlit as st
 
+
 from session.request import request_summary
 from ui.controls import page_head
 from ui.datasets import cadence_of, is_magnitude, is_position, line_datasets, valid_datasets, vector_components
-from ui.messages import show_notice
+from ui.notice import show_notice
 from ui.plot_pages import PAGE_TITLES
 from ui.text import duration_text
 
@@ -16,7 +17,7 @@ from ui.text import duration_text
 def render_summary_analysis(datasets: dict, info: dict, subsample_pts: int):
     import pandas as pd
     from scipy import stats as sst
-    from physics import data_quality, correlation_time
+    from sunearthlab.physics import data_quality, correlation_time
     menu = page_head(PAGE_TITLES['render_summary_analysis'])
     tables = {}
     valid = valid_datasets(datasets)
@@ -98,7 +99,7 @@ def render_summary_analysis(datasets: dict, info: dict, subsample_pts: int):
 
 def _download_tables(place, tables: dict):
     """One button with a list: each table as CSV, or all of them in one file with a section for each."""
-    from export import tables_csv
+    from sunearthlab.export import tables_csv
     products, craft, when = request_summary(st.session_state.get('request') or {'file': ''})
     about = ", ".join(x for x in (products, craft, when) if x)
     with place.popover("Download", icon=":material/download:", key="summary_download"):

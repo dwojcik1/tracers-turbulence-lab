@@ -7,7 +7,7 @@ import re
 import numpy as np
 import streamlit as st
 
-from errors import DataError
+from sunearthlab.errors import DataError
 
 GRID_SAMPLES = 4_000_000     # on a uniform grid with its gaps, about 100 MB for a vector
 DRAWN_POINTS = 100_000       # points per time-series plot; every time bin keeps its minimum and maximum

@@ -35,7 +35,7 @@ def passes_of_day(probe: str, day: str):
     """Passes that start on a UTC day, planned or with waveforms: start, end and the magnetic place in the middle."""
     import numpy as np
     import pandas as pd
-    from errors import LOAD_ERRORS
+    from sunearthlab.errors import LOAD_ERRORS
     from tracers_data import magnetic_place, orbit
     roi, d0 = regions_of_interest(probe), pd.Timestamp(day)
     roi = roi[(roi['start'] >= d0) & (roi['start'] < d0 + pd.Timedelta(days=1))][['start', 'end']]

@@ -5,17 +5,18 @@ Event Overview: particles, field perturbation and waves of one pass.
 import numpy as np
 import streamlit as st
 
-from errors import LOAD_ERRORS, DataError, combined, explained
+from sunearthlab.errors import LOAD_ERRORS, DataError, combined, explained
+from sunearthlab.sources import forget_failures
+from sunearthlab.ui.messages import show_problem
+from sunearthlab.ui.timing import timed
+
 from session.field import gyro_marks, marks_note
 from session.products import load_product
 from session.request import request_item, request_problems
-from session.timing import timed
-from sources import forget_failures
 from tracers_data import INSTRUMENTS, SPACECRAFT, WAVEFORM_HZ, craft, prefetch
 from ui.controls import control_row, pick_context, server_only
 from ui.datasets import interval_title, title_span
 from ui.drawing import spectrogram_panel, subsample
-from ui.messages import show_problem
 from ui.plot_state import details_area, plot_suffix, show_figure, show_notes, widget_key
 
 # panel -> instrument, product, coordinates and, for level 3, the name of the dataset
@@ -30,7 +31,7 @@ _DEFAULT = ["Electrons", "Ions", "Magnetic Perturbation", "Magnetic Waves", "Ele
 def _wave_power(inst: str, product: str, coord: str, probe: str, trange: tuple):
     """(times, frequencies, PSD summed over the components, attrs) of a wave sensor."""
     import pandas as pd
-    from physics import wave_spectrogram
+    from wave_sensors import wave_spectrogram
     from ui.datasets import vector_components
     df = next(iter(load_product(inst, product, probe, trange, coord).values()))
     t, f, p = wave_spectrogram(df[vector_components(df)].to_numpy(), df.index.values.astype('datetime64[ns]').astype(np.int64),
@@ -70,7 +71,7 @@ _L3_NOTE = ("Level 3: the pitch angle is that between the electrons and the magn
 
 def render_overview(datasets: dict, info: dict, subsample_pts: int):
     import pandas as pd
-    from plots import plot_stack, with_gaps, COMPONENT_COLORS
+    from sunearthlab.plots import plot_stack, with_gaps, COMPONENT_COLORS
     if server_only(info):
         return
     bar = control_row()
@@ -85,7 +86,7 @@ def render_overview(datasets: dict, info: dict, subsample_pts: int):
         st.caption("Pick at least one panel")
         return
     panels = [p for p in _PANELS if p in panels]
-    with st.spinner("Loading the overview panels"), timed("Overview", st.session_state.get("perf_telemetry", False)):
+    with st.spinner("Loading the overview panels"), timed("Overview"):
         data, errors = _panel_data(probe, trange, panels)
         marks = gyro_marks({'probe': probe, 'trange': trange})
     out, first_index = [], None

@@ -7,14 +7,17 @@ from dataclasses import replace
 import numpy as np
 import streamlit as st
 
-from errors import DataError
-from physics import compute_psd_welch
+from sunearthlab.errors import DataError
+from sunearthlab.physics import compute_psd_welch
+from sunearthlab.ui.messages import show_problem
+from sunearthlab.ui.timing import timed
+
 from session.field import SPACECRAFT_KMS, gyro_marks, marks_note, model_field
-from session.timing import timed
 from ui.controls import control_row, number_box, options_button, pick_dataset, pick_variable
-from ui.datasets import (cadence_of, dataset_info, dataset_line, interval_title, is_magnitude, is_position, probe_name, psd_unit,
-                         title_span, valid_datasets, var_label, variable_order, vector_components)
-from ui.messages import show_notice, show_problem
+from ui.datasets import (cadence_of, dataset_info, dataset_line, interval_title, is_magnitude, is_position,
+                         probe_name, psd_unit, title_span, valid_datasets, var_label, variable_order,
+                         vector_components)
+from ui.notice import show_notice
 from ui.plot_pages import beside_figure
 from ui.plot_state import current, details_area, plot_suffix, show_figure, show_notes, widget_key
 from ui.text import table_html
@@ -42,14 +45,14 @@ _SLOPES = {"−1, energy-containing": -1.0, "−3/2, Iroshnikov–Kraichnan": -1
 
 @st.cache_data(show_spinner=False, ttl=3600, max_entries=64)
 def _clean_spectrum(f: np.ndarray, p: np.ndarray):
-    from physics import without_lines
+    from sunearthlab.physics import without_lines
     return without_lines(f, p)
 
 
 @st.cache_data(show_spinner=False, ttl=3600, max_entries=16)
 def _corr_freq(df, col):
     """1/(2π τ_c), below which the fluctuations are not correlated any more; None when the interval is too short for it."""
-    from physics import correlation_time
+    from sunearthlab.physics import correlation_time
     x = df[vector_components(df) if col == "Trace" else [col]].to_numpy(dtype=np.float64)
     tau = correlation_time(x, cadence_of(df))
     return 1.0 / (2 * np.pi * tau) if np.isfinite(tau) and tau > 0 else None
@@ -57,7 +60,7 @@ def _corr_freq(df, col):
 
 def _manual_ranges(place, f, p, lo: float, hi: float, name: str) -> list:
     """Ranges typed by the user: a column with two boxes for each. They start with the automatic ranges."""
-    from physics import spectral_breaks
+    from sunearthlab.physics import spectral_breaks
     limits = float(f[0]), float(f[-1])
     found = spectral_breaks(f, p, max_ranges=3, f_lo=lo, f_hi=hi)
     n = place.selectbox("Number of Ranges", [1, 2, 3, 4, 5], index=max(0, len(found) - 1), key=widget_key(f"psd_n_{name}"), width=160)
@@ -78,8 +81,9 @@ def _manual_ranges(place, f, p, lo: float, hi: float, name: str) -> list:
 
 
 def render_psd_analysis(datasets: dict, info: dict, subsample_pts: int):
-    from physics import spectral_breaks, fit_range, fit_limits, noise_onset, noise_spectrum, find_target_alpha_range
-    from plots import psd_ranges_plot
+    from sunearthlab.physics import spectral_breaks, fit_range, fit_limits, noise_onset, find_target_alpha_range
+    from mission import noise_of
+    from sunearthlab.plots import psd_ranges_plot
     valid = valid_datasets(datasets)
     keys = sorted(valid, key=lambda k: (valid[k].attrs.get('label') not in ('δB', 'B', 'δE'), is_position(valid[k])))
     bar = control_row()
@@ -89,7 +93,7 @@ def render_psd_analysis(datasets: dict, info: dict, subsample_pts: int):
     info = dataset_info(df, info)
     col = pick_variable(bar, df, "psd_col", variable_order(df, "Trace"), len(keys))
     try:
-        with timed("PSD", st.session_state.get("perf_telemetry", False)):
+        with timed("PSD"):
             psd = _psd_of(df, col)
     except DataError as e:
         show_problem("There is no spectrum of this variable", e)
@@ -102,13 +106,13 @@ def render_psd_analysis(datasets: dict, info: dict, subsample_pts: int):
         return
     instrument = df.attrs.get('instrument', '')
     parts = len(vector_components(df)) if col == "Trace" else 1
-    noise = noise_spectrum(instrument, f, parts)
+    noise = noise_of(instrument, f, parts)
     # Fits leave out interference lines such as the spin tone
     ff, pp = _clean_spectrum(f, p)
-    lo0, hi0, why = fit_limits(ff, pp, psd.sampling_frequency / 2, noise_spectrum(instrument, ff, parts),
+    lo0, hi0, why = fit_limits(ff, pp, psd.sampling_frequency / 2, noise_of(instrument, ff, parts),
                                waves=instrument in ('MSC', 'EFI'))
 
-    only_noise = noise_onset(ff, pp, noise_spectrum(instrument, ff, parts)) < 3 * lo0
+    only_noise = noise_onset(ff, pp, noise_of(instrument, ff, parts)) < 3 * lo0
     marks = gyro_marks(info)
     name = f"{key}_{col}"
     row = control_row("fit")
@@ -173,7 +177,7 @@ def render_psd_analysis(datasets: dict, info: dict, subsample_pts: int):
     coord = df.attrs.get('coord', '') if df.attrs.get('kind') == 'vector' and not is_magnitude(df, col) else ''
     title = interval_title(probe, f"{instrument or key} {var_label(df, col)}", coord, title_span(df))
     show_figure(psd_ranges_plot(f, p, psd_unit(df.attrs.get('unit', '')), fits, scales=scales, title=title, show_refs=refs,
-                                noise=noise if mark else None), "psd", scope=f"{key}/{col}",
+                                noise=noise if mark else None, noise_name='Quiet level'), "psd", scope=f"{key}/{col}",
                 label=f"{key}, {var_label(df, col)}")
     with details_area():
         _psd_details(key, df, info, marks, psd, fits, (float(f[0]), float(f[-1])), len(f) - len(ff))
@@ -187,13 +191,13 @@ def render_psd_analysis(datasets: dict, info: dict, subsample_pts: int):
 
 def _psd_details(key, df, info, marks, psd, fits, limits, lines: int):
     """Fitted ranges and how the spectrum was made, beside the figure."""
-    from plots import RANGE_COLORS, _minus
+    from sunearthlab.plots import RANGE_COLORS, minus
     if fits:
         rows = ""
         for i, x in enumerate(fits):
             rows += (f"<tr><td><i style='background:{RANGE_COLORS[i % 5]}'></i>{x['name']}"
                      f"<small>{x['lo']:.3g} to {x['hi']:.3g} Hz, {np.log10(x['hi'] / x['lo']):.1f} decades</small></td>"
-                     f"<td>{_minus(x['alpha'])} ± {x['err']:.2f}</td></tr>")
+                     f"<td>{minus(x['alpha'])} ± {x['err']:.2f}</td></tr>")
         st.markdown(f"<table class='lab-fits'><tr><th>Range</th><th>Slope α</th></tr>{rows}</table>",
                     unsafe_allow_html=True)
         breaks = [b['lo'] for a, b in zip(fits, fits[1:]) if b['lo'] <= a['hi'] * 1.02]
@@ -227,9 +231,9 @@ def _psd_details(key, df, info, marks, psd, fits, limits, lines: int):
 
 def _render_anisotropy(df, info, scales, probe, lowest: float):
     import plotly.graph_objects as go
-    from physics import log_bin_spectrum, variance_anisotropy
-    from plots import lab_style, auto_legend, PSD_WIDTH
-    a = variance_anisotropy(df[vector_components(df)].to_numpy(dtype=np.float64), model_field(probe, tuple(info['trange'])))
+    from sunearthlab.physics import anisotropy_in_field_frame, log_bin_spectrum
+    from sunearthlab.plots import lab_style, auto_legend, PSD_WIDTH
+    a = anisotropy_in_field_frame(df[vector_components(df)].to_numpy(dtype=np.float64), model_field(probe, tuple(info['trange'])))
     rows = [("Variance anisotropy σ²<sub>⊥</sub>/σ²<sub>∥</sub>", f"{a['A']:.3g}"),
             ("Compressibility σ²<sub>∥</sub>/Σσ²", f"{a['C']:.3g}"), ("δB, RMS", f"{a['dB']:.3g} nT"),
             ("δB/B₀", f"{a['dB_B0']:.3g}")]

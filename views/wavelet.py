@@ -7,13 +7,14 @@ import re
 import numpy as np
 import streamlit as st
 
+
 from session.field import gyro_marks
 from ui.controls import control_row, number_box, options_button, pick_dataset, pick_variable
 from ui.datasets import (column_symbol, dataset_info, dataset_line, interval_title, is_magnitude, is_position,
                          line_datasets, probe_name, psd_unit, title_span, var_label, variable_order,
                          vector_components)
 from ui.drawing import on_uniform_grid, subsampled
-from ui.messages import show_notice
+from ui.notice import show_notice
 from ui.plot_state import details_area, show_figure, show_notes, widget_key
 
 
@@ -24,7 +25,7 @@ MAX_SAMPLES, MAX_COLUMNS = 1 << 20, 4000
 def _wavelet(values: np.ndarray, dt: float, f_lo: float, f_hi: float, n_freq: int, step: int):
     """(frequencies, power, cone of influence), the power averaged over step samples. Done for a few frequencies at a time:
     the power of a whole pass of wave data at every sample would not fit in memory."""
-    from physics import morlet_cwt_power, cone_of_influence
+    from sunearthlab.physics import morlet_cwt_power, cone_of_influence
     freqs = np.logspace(np.log10(f_lo), np.log10(f_hi), n_freq)
     n = len(values) // step
     power = [morlet_cwt_power(values, dt, freqs[a:a + 4])[:, :n * step].reshape(-1, n, step).mean(axis=2)
@@ -70,7 +71,7 @@ def _marks_text(marks: list, f_lo: float, f_hi: float) -> str:
 
 
 def render_wavelet_analysis(datasets: dict, info: dict, subsample_pts: int):
-    from plots import wavelet_figure, COMPONENT_COLORS
+    from sunearthlab.plots import wavelet_figure, COMPONENT_COLORS
     lines = {k: v for k, v in line_datasets(datasets).items() if not is_position(v)}
     if not lines:
         st.info("The wavelet spectrogram needs a time series, such as δB or δE. Load one on the Load Data page.")

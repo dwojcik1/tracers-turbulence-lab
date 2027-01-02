@@ -5,14 +5,16 @@ Plasma Parameters: what the particle instruments and the magnetic field give, wi
 import numpy as np
 import streamlit as st
 
-from errors import LOAD_ERRORS, explained
+from sunearthlab.errors import LOAD_ERRORS, explained
+from sunearthlab.ui.messages import show_problem
+
 from session.field import ION_LABELS, model_field
 from session.products import load_product
 from session.request import request_item, request_problems
 from tracers_data import craft, prefetch
 from ui.controls import control_row, pick_context, server_only
 from ui.datasets import interval_title
-from ui.messages import show_notice, show_problem
+from ui.notice import show_notice
 from ui.plot_state import details_area, show_figure, show_notes, widget_key
 from ui.text import table_html
 
@@ -27,7 +29,7 @@ _FLOOR = 3.0          # a moment counts where the energy flux is this many times
 def _moments(species: str, probe: str, trange: tuple):
     """Moments of ACE or ACI as a DataFrame, in means over a second when the spectra come faster than that."""
     import pandas as pd
-    from physics import particle_moments
+    from sunearthlab.physics import particle_moments
     inst, name, _ = _SPECIES[species]
     df = load_product(inst, 'flux', probe, trange, '')[name]
     about, channels = dict(df.attrs), np.asarray(df.attrs['channels'])
@@ -54,7 +56,7 @@ def _measured_field(probe: str, trange: tuple):
 
 def _rows(moments: dict, b: float) -> tuple:
     """(rows on the field, rows on the particles) for the tables."""
-    from physics import electron_gyrofrequency, gyrofrequencies, gyroradius_km
+    from sunearthlab.physics import electron_gyrofrequency, gyrofrequencies, gyroradius_km
     field = [("|B|", f"{b:,.0f} nT"), ("f<sub>ce</sub>", f"{electron_gyrofrequency(b) / 1e3:,.0f} kHz")]
     field += [(ION_LABELS[ion], f"{f:.3g} Hz") for ion, f in gyrofrequencies(b).items()]
     particles, pressure = [], 0.0
@@ -75,7 +77,7 @@ def _rows(moments: dict, b: float) -> tuple:
 
 def render_plasma_page(datasets: dict, info: dict, subsample_pts: int):
     import pandas as pd
-    from plots import plot_stack
+    from sunearthlab.plots import plot_stack
     if server_only(info):
         return
     bar = control_row()

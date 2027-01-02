@@ -837,6 +837,22 @@ wheels = [
 ]
 
 [[package]]
+name = "sunearthlab"
+version = "0.1.0"
+source = { git = "https://github.com/dwojcik1/sunearthlab?rev=v0.1.0#eb281cd2a5e613d894a6c8f511f4b52f799d2d42" }
+dependencies = [
+    { name = "cdflib" },
+    { name = "geopack" },
+    { name = "netcdf4" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "plotly" },
+    { name = "requests" },
+    { name = "scipy" },
+    { name = "streamlit" },
+]
+
+[[package]]
 name = "tracers-turbulence-lab"
 version = "0.1.0"
 source = { virtual = "." }
@@ -850,6 +866,7 @@ dependencies = [
     { name = "requests" },
     { name = "scipy" },
     { name = "streamlit" },
+    { name = "sunearthlab" },
 ]
 
 [package.metadata]
@@ -863,6 +880,7 @@ requires-dist = [
     { name = "requests", specifier = ">=2.32" },
     { name = "scipy", specifier = ">=1.17" },
     { name = "streamlit", specifier = ">=1.68.0" },
+    { name = "sunearthlab", git = "https://github.com/dwojcik1/sunearthlab?rev=v0.1.0" },
 ]
 
 [[package]]

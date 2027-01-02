@@ -7,11 +7,13 @@ app and lists its pages: views/ has one file per page, ui/ what the pages share 
 
 import streamlit as st
 
-import figure_settings
+from sunearthlab import figure_settings
+from sunearthlab.styles import apply_custom_css
+from sunearthlab.ui.messages import guarded
+
+from mission import MISSION
 from session.loading import open_link, sync_link
 from session.request import go_to
-from styles import apply_custom_css
-from ui.messages import guarded
 from ui.plot_pages import PAGE_TITLES, analysis_page
 from ui.sidebar import render_sidebar
 from views.load_data import render_data_loader
@@ -37,7 +39,7 @@ _FORM_KEYS = {"probes", "inst_key", "level", "start_date", "end_date", "start_ti
 
 
 def main():
-    st.set_page_config(page_title="TRACERS Turbulence Lab", page_icon="assets/favicon.png", layout="wide",
+    st.set_page_config(page_title=MISSION.app_name, page_icon="assets/favicon.png", layout="wide",
                        initial_sidebar_state="auto")        # open on a desktop, closed on a phone
     apply_custom_css()
     for k, v in (('data', None), ('data_loaded', False), ('download_info', {})):
@@ -69,7 +71,7 @@ def main():
     }, position="sidebar", expanded=True)
     open_link()
     sync_link()
-    # Logo for the top-left corner while the sidebar is collapsed (hidden otherwise, see styles.py)
+    # Logo for the top-left corner while the sidebar is collapsed (hidden otherwise, by the styles of sunearthlab)
     if st.button("TRACERS Turbulence Laboratory, home", key="main_logo"):
         go_to('load')
     if err := st.session_state.pop('link_error', None):

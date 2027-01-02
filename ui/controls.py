@@ -4,7 +4,8 @@ Controls shared by the analysis pages: rows, boxes with limits, choice of datase
 
 import streamlit as st
 
-import figure_settings
+from sunearthlab import figure_settings
+
 from session.request import interval_text
 from tracers_data import craft
 from ui.datasets import button_name
@@ -64,7 +65,7 @@ def pick_variable(place, df, key: str, options: list, n_datasets: int) -> str:
 
 
 def control_row(name: str = "main"):
-    """A row of controls that wraps on narrow screens. styles.py gives all controls in it one height."""
+    """A row of controls that wraps on narrow screens. The styles of sunearthlab give all controls in it one height."""
     return st.container(horizontal=True, gap="medium", vertical_alignment="bottom", key=f"bar_{name}{plot_suffix()}")
 
 

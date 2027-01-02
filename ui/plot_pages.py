@@ -119,7 +119,7 @@ def _render_repeated(fn, data, info, points):
     # Every plot runs on every pass, so that its settings are kept; only those of the chosen one are visible
     controls = {m: st.container(key=f"pc_{m}") for m in plots}
     if page == 'render_psd_analysis':
-        from plots import PSD_WIDTH
+        from sunearthlab.plots import PSD_WIDTH
         middle, side = beside_figure(PSD_WIDTH, "psd")
     elif page in _BESIDE:
         middle, side = st.columns(_BESIDE[page], gap="medium")

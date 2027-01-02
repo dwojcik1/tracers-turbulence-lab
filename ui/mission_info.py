@@ -1,5 +1,5 @@
 """
-The dialog about the TRACERS mission. Styles live in styles.py, diagrams in mission_svg.py.
+The dialog about the TRACERS mission. Styles live in sunearthlab, diagrams in mission_svg.py.
 """
 
 import streamlit as st

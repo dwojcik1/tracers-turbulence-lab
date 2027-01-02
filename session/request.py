@@ -7,7 +7,8 @@ spacecraft (probe), coordinates and time range. An uploaded file is {'items': []
 
 import streamlit as st
 
-from errors import DataError
+from sunearthlab.errors import DataError
+
 from tracers_data import INSTRUMENTS, MISSION_START, SPACECRAFT, coordinates, craft, expected_samples, spec_label
 
 MAX_SAMPLES = 8_000_000      # per product: keeps a free Streamlit Cloud instance within memory

@@ -5,12 +5,13 @@ Partial Variance of Increments (PVI).
 import numpy as np
 import streamlit as st
 
-import figure_settings
+from sunearthlab import figure_settings
+
 from ui.controls import clamp_state, control_row, number_box, pick_dataset
 from ui.datasets import (cadence_of, dataset_line, interval_title, is_position, line_datasets, probe_name,
                          title_span, vector_components)
 from ui.drawing import on_uniform_grid, subsample
-from ui.messages import show_notice
+from ui.notice import show_notice
 from ui.plot_state import details_area, plot_suffix, show_figure, widget_key
 from ui.text import table_html
 
@@ -18,8 +19,8 @@ from ui.text import table_html
 def render_pvi_analysis(datasets: dict, info: dict, subsample_pts: int):
     import pandas as pd
     import plotly.graph_objects as go
-    from physics import pvi_series, pvi_events, structure_functions
-    from plots import lab_style
+    from sunearthlab.physics import pvi_series, pvi_events, structure_functions
+    from sunearthlab.plots import lab_style
     vec = {k: v for k, v in line_datasets(datasets).items() if len(vector_components(v)) == 3 and not is_position(v)}
     if not vec:
         st.info("PVI needs a vector with three components, such as δB. EFI measures only two. Load one on the Load Data page.")

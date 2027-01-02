@@ -4,11 +4,12 @@ Upload of a CDF file on the Load Data page.
 
 import streamlit as st
 
-from errors import LOAD_ERRORS, explained
+from sunearthlab.errors import LOAD_ERRORS, explained
+from sunearthlab.ui.messages import show_problem
+
 from session.loading import forget_page_settings
 from session.request import go_to
 from ui.form_parts import step_heading
-from ui.messages import show_problem
 
 
 @st.cache_data(show_spinner=False, max_entries=4)

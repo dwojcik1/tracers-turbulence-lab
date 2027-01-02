@@ -5,12 +5,13 @@ Load a request into the session, from the form or from a link.
 import numpy as np
 import streamlit as st
 
-import figure_settings
-from errors import LOAD_ERRORS, DataError, explained, NoData, problem_text
+from sunearthlab import figure_settings
+from sunearthlab.errors import LOAD_ERRORS, DataError, explained, NoData, problem_text
+from sunearthlab.ui.timing import timed
+
 from session.products import load_product
 from session.request import (TIME_FORMAT, common_value, interval_text, item_label, request_from_link,
                              request_problems, share_params)
-from session.timing import timed
 from tracers_data import INSTRUMENTS, MISSION_START, craft, prefetch, product_label
 
 
@@ -88,7 +89,7 @@ def run_load(req: dict, keep_settings: bool = False) -> list:
     if problems := request_problems(items):
         return problems
     bar = st.progress(0.0, text="Loading") if len(items) > 1 else None
-    with timed("Download", st.session_state.get("perf_telemetry", False)):
+    with timed("Download"):
         prefetch(items)
         for n, it in enumerate(items):
             if bar:

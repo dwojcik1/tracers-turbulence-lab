@@ -44,7 +44,7 @@ def middle_mlt(place) -> float:
 def known_place(info) -> str:
     """Place of a short interval for the sidebar, '' for long ones and when the orbit is not available."""
     import pandas as pd
-    from errors import LOAD_ERRORS
+    from sunearthlab.errors import LOAD_ERRORS
     probe, trange = info.get('probe'), info.get('trange')
     if not probe or not trange or (pd.Timestamp(trange[1]) - pd.Timestamp(trange[0])) > pd.Timedelta(minutes=30):
         return ''

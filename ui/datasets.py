@@ -7,7 +7,8 @@ import re
 import numpy as np
 import streamlit as st
 
-from sources import NAMES
+from sunearthlab.sources import NAMES
+
 from tracers_data import INSTRUMENTS, craft, product_label
 
 _MAGNITUDES = ('bt', 'et', 'vt', 't')
@@ -96,7 +97,7 @@ def col_name(df, col) -> str:
 
 def column_symbol(df, col) -> str:
     """Name of a column in a legend, with real subscripts."""
-    from plots import symbol
+    from sunearthlab.plots import symbol
     return symbol(col, str(df.attrs.get('label') or ''), df.attrs.get('kind', 'scalar'))
 
 
@@ -128,5 +129,5 @@ def variable_order(df, extra: str = '') -> list:
 
 @st.cache_data(show_spinner=False, ttl=3600, max_entries=32)
 def interval_statistics(values: np.ndarray, dt: float):
-    from physics import extended_statistics
+    from sunearthlab.physics import extended_statistics
     return extended_statistics(values, dt)

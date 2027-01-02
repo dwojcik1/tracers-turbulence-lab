@@ -5,12 +5,14 @@ PDF and Moments.
 import numpy as np
 import streamlit as st
 
-from errors import DataError
+from sunearthlab.errors import DataError
+from sunearthlab.ui.messages import show_problem
+
 from ui.controls import clamp_state, control_row, options_button, pick_dataset, pick_variable
 from ui.datasets import (cadence_of, column_symbol, interval_statistics, interval_title, line_datasets, probe_name,
                          title_span, valid_datasets, variable_order, vector_components)
 from ui.drawing import on_uniform_grid
-from ui.messages import show_notice, show_problem
+from ui.notice import show_notice
 from ui.plot_state import details_area, show_figure, show_notes, widget_key
 
 
@@ -57,8 +59,8 @@ def _stats_html(s: dict, unit: str, extra=None) -> str:
 
 def render_pdf_analysis(datasets: dict, info: dict, subsample_pts: int):
     import plotly.graph_objects as go
-    from physics import KERNELS, histogram, kde_binned
-    from plots import lab_style, auto_legend
+    from sunearthlab.physics import KERNELS, histogram, kde_binned
+    from sunearthlab.plots import lab_style, auto_legend
     lines = line_datasets(datasets) or valid_datasets(datasets)
     keys = list(lines)
     bar = control_row()

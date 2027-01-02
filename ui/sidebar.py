@@ -4,11 +4,12 @@ The sidebar: the loaded request, neighboring intervals, links, export and colors
 
 import streamlit as st
 
-from palettes import DEFAULT_PALETTE, PALETTE_HELP, PALETTE_NAMES, swatch_html
+from sunearthlab.palettes import DEFAULT_PALETTE, PALETTE_HELP, PALETTE_NAMES, swatch_html
+from sunearthlab.ui.messages import show_problem
+
 from session.loading import shift_request
 from session.positions import known_place
 from session.request import common_value, go_to, interval_text, item_label, request_summary, share_link, share_params
-from ui.messages import show_problem
 from ui.mission_info import view_mission_modal
 from ui.text import duration_text
 
@@ -18,7 +19,7 @@ def _sb_label(text: str, first: bool = False):
 
 
 def _render_export(data: dict):
-    from export import FORMATS, WHOLE, to_bytes
+    from sunearthlab.export import FORMATS, WHOLE, to_bytes
     keys = [k for k, v in data.items() if hasattr(v, 'to_csv')]
     fmt = st.selectbox("Format", list(FORMATS), key="export_format",
                        help="CDF is the format of the space physics archives, read by PySPEDAS, SPEDAS and Autoplot. netCDF "

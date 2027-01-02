@@ -4,11 +4,13 @@ Time Series.
 
 import streamlit as st
 
+from sunearthlab.ui.messages import show_problem
+
 from tracers_data import craft
 from ui.controls import control_row, page_head
 from ui.datasets import dataset_line, interval_title, probe_name, title_span, valid_datasets
 from ui.drawing import panel_time, panel_title, spectrogram_panel, subsampled
-from ui.messages import show_notice, show_problem
+from ui.notice import show_notice
 from ui.plot_pages import PAGE_TITLES
 from ui.plot_state import show_figure, show_notes, time_axis_choice, widget_key
 
@@ -24,7 +26,7 @@ def _stack_title(frames: list) -> str:
 
 
 def _line_panel(key, df, subsample_pts):
-    from plots import curves
+    from sunearthlab.plots import curves
     plot_df = subsampled(key, df, subsample_pts)
     traces = [(name, plot_df.index, plot_df[c].to_numpy(), color) for name, c, color in curves(df)]
     return {'kind': 'lines', 'traces': traces, **panel_time(df),
@@ -33,7 +35,7 @@ def _line_panel(key, df, subsample_pts):
 
 
 def render_time_series_analysis(datasets: dict, info: dict, subsample_pts: int):
-    from plots import curves, plot_time_series, plot_stack, plot_spectrogram
+    from sunearthlab.plots import curves, plot_time_series, plot_stack, plot_spectrogram
     page_head(PAGE_TITLES['render_time_series_analysis'])
     if missing := st.session_state.get('load_warnings'):
         show_problem("Not everything was loaded", missing, st.warning)

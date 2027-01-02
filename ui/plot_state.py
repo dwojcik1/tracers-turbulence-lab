@@ -2,12 +2,13 @@
 The plot being drawn: its widget keys, and the place of its figures, tables and notes on the page.
 """
 
-import numpy as np
 import threading
 
+import numpy as np
 import streamlit as st
 
-import figure_settings
+from sunearthlab import figure_settings
+
 from ui.drawing import panel_time
 
 class _Current(threading.local):
@@ -55,7 +56,7 @@ class Stage:
 
     def draw(self, scroll_to=None):
         """Draw everything; scroll_to is the place of the plot the user asked to see."""
-        from plots import align_plans, combine_figures, layout_plan
+        from sunearthlab.plots import align_plans, combine_figures, layout_plan
         plans = {k: layout_plan([p_['fig'] for p_ in plots], [p_['label'] for p_ in plots])
                  for k, plots in self.figures.items()}
         align_plans([plans[k] for k, plots in self.figures.items() if plots[0]['column'] is not None])
@@ -80,7 +81,7 @@ class Stage:
 def show_figure(fig, key: str, scope: str = '', frame=None, column=None, label: str = '', alone: bool = False):
     """Draw a figure with the box to change it. On pages with several plots, figures with the same key are drawn
     as one. frame: the dataset behind a time axis; scope: what the figure shows; alone: draw it right here."""
-    from plots import combine_figures
+    from sunearthlab.plots import combine_figures
     if current.stage is None or alone:
         figure_settings.show(combine_figures([fig], [label], [scope]), key + plot_suffix())
         return

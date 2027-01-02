@@ -5,23 +5,24 @@ Structure Functions and the scale-dependent kurtosis.
 import numpy as np
 import streamlit as st
 
+
 from ui.controls import control_row, lag_range, number_box, pick_dataset, pick_variable
 from ui.datasets import cadence_of, column_symbol, is_position, line_datasets, variable_order, vector_components
 from ui.drawing import on_uniform_grid
-from ui.messages import show_notice
+from ui.notice import show_notice
 from ui.plot_state import details_area, show_figure, show_notes, widget_key
 
 
 @st.cache_data(show_spinner=False, ttl=3600, max_entries=16)
 def _sf(values: np.ndarray, max_lag: int, n_lags: int):
-    from physics import structure_functions, log_lags
+    from sunearthlab.physics import structure_functions, log_lags
     lags = log_lags(len(values), max_lag, n_lags)
     return lags, structure_functions(values, lags)
 
 
 def render_sf_analysis(datasets: dict, info: dict, subsample_pts: int):
     import plotly.graph_objects as go
-    from plots import lab_style, auto_legend, gaussian_line, RANGE_COLORS, COMPONENT_COLORS
+    from sunearthlab.plots import lab_style, auto_legend, gaussian_line, RANGE_COLORS, COMPONENT_COLORS
     lines = {k: v for k, v in line_datasets(datasets).items() if not is_position(v)}
     if not lines:
         st.info("Structure functions need a time series, such as δB or δE. Load one on the Load Data page.")
@@ -77,8 +78,8 @@ def _render_exponents(key, col, tau, sf, orders, p_max, dt, n):
     """Scaling exponents fitted over a range of lags."""
     import pandas as pd
     import plotly.graph_objects as go
-    from physics import scaling_exponents
-    from plots import lab_style, auto_legend
+    from sunearthlab.physics import scaling_exponents
+    from sunearthlab.plots import lab_style, auto_legend
     st.markdown("## Scaling Exponents ζ<sub>p</sub>", unsafe_allow_html=True)
     whole = tau[-1] / tau[0]
     bar = control_row("exponents")

@@ -4,12 +4,13 @@ The form that loads TRACERS data.
 
 import streamlit as st
 
+from sunearthlab.ui.messages import show_problem
+
 from session.loading import run_load
 from session.request import TIME_FORMAT, go_to, item_label, request_item, request_problems
 from tracers_data import COORDS, INSTRUMENTS, LEVELS, SPACECRAFT, coordinates, craft, on_disk, product_label
 from ui.availability import render_availability
 from ui.form_parts import step_heading, time_range_inputs
-from ui.messages import show_problem
 from ui.text import duration_text
 
 INSTRUMENT_DESC = {

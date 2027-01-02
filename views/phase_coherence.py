@@ -5,12 +5,13 @@ Phase Coherence.
 import numpy as np
 import streamlit as st
 
-from session.timing import timed
+from sunearthlab.ui.timing import timed
+
 from ui.controls import control_row, lag_range, number_box, options_button, pick_dataset
 from ui.datasets import (button_name, col_name, column_symbol, dataset_line, is_magnitude, is_position,
                          line_datasets, variable_order, vector_components)
 from ui.drawing import on_uniform_grid
-from ui.messages import show_notice
+from ui.notice import show_notice
 from ui.plot_state import details_area, plot_suffix, show_figure, show_notes, widget_key
 
 _TRENDS = {'Cubic': 3, 'Linear': 1, 'None': None}
@@ -20,7 +21,7 @@ PHASE_MAX_SAMPLES, PHASE_LAGS = 1 << 18, 30
 @st.cache_data(show_spinner=False, ttl=3600, max_entries=32)
 def _phase_coherence(x: np.ndarray, max_lag: int, n_copies: int, order):
     """Index and increment kurtosis of one variable (cached, so adding a variable computes only that one)."""
-    from physics import phase_coherence, close_series, structure_functions, log_lags
+    from sunearthlab.physics import phase_coherence, close_series, structure_functions, log_lags
     lags = log_lags(len(x), max_lag, PHASE_LAGS)
     return lags, phase_coherence(x, lags, n_copies, order), structure_functions(close_series(x, order), lags, (1,))['K']
 
@@ -28,8 +29,8 @@ def _phase_coherence(x: np.ndarray, max_lag: int, n_copies: int, order):
 def render_phase_analysis(datasets: dict, info: dict, subsample_pts: int):
     import pandas as pd
     import plotly.graph_objects as go
-    from physics import log_lags, longest_block
-    from plots import lab_style, auto_legend, gaussian_line, COMPONENT_COLORS
+    from sunearthlab.physics import log_lags, longest_block
+    from sunearthlab.plots import lab_style, auto_legend, gaussian_line, COMPONENT_COLORS
     lines = {k: v for k, v in line_datasets(datasets).items() if not is_position(v)}
     if not lines:
         st.info("Phase coherence needs a time series, such as δB or δE. Load one on the Load Data page.")
@@ -79,7 +80,7 @@ def render_phase_analysis(datasets: dict, info: dict, subsample_pts: int):
                                       "a smoother index and take longer.")
     results = {}
     with st.spinner("Computing the random-phase copies"), \
-            timed("Phase coherence", st.session_state.get("perf_telemetry", False)):
+            timed("Phase coherence"):
         for j, c in enumerate(cols):
             if np.ptp(block[:, j]) > 0:
                 results[c] = _phase_coherence(np.ascontiguousarray(block[:, j]), max_lag, int(copies), _TRENDS[trend])
