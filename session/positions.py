@@ -5,8 +5,6 @@ Place of a spacecraft in magnetic coordinates, and the solar wind upstream of th
 import numpy as np
 import streamlit as st
 
-from session.products import pass_of
-
 OMNI_PAD_H = 2            # hours of solar wind shown either side of the interval
 
 
@@ -41,34 +39,16 @@ def middle_mlt(place) -> float:
     return float(place['mlt'].iloc[len(place) // 2])
 
 
-def known_place(info) -> str:
+def known_place(probe: str, trange: tuple) -> str:
     """Place of a short interval for the sidebar, '' for long ones and when the orbit is not available."""
     import pandas as pd
     from sunearthlab.errors import LOAD_ERRORS
-    probe, trange = info.get('probe'), info.get('trange')
-    if not probe or not trange or (pd.Timestamp(trange[1]) - pd.Timestamp(trange[0])) > pd.Timedelta(minutes=30):
+    if (pd.Timestamp(trange[1]) - pd.Timestamp(trange[0])) > pd.Timedelta(minutes=30):
         return ''
     try:
         return place_text(track(probe, *trange))
     except LOAD_ERRORS:
         return ''
-
-
-def neighbor_pass(probe: str, trange, direction: int):
-    """The interval moved to the region of interest before (-1) or after (+1), or None outside of one."""
-    import pandas as pd
-    found = pass_of(probe, trange)
-    if found is None:
-        return None
-    roi, i = found
-    if not 0 <= i + direction < len(roi):
-        return None
-    a, b = (pd.Timestamp(t) for t in trange)
-    here, there = roi.iloc[i], roi.iloc[i + direction]
-    if (b - a) > 3 * (here['end'] - here['start']):
-        return None                                   # several passes: move by the length of the interval
-    start, end = there['start'] + (a - here['start']), there['end'] + (b - here['end'])
-    return (start, end) if end > start else None
 
 
 def upstream(omni, trange):

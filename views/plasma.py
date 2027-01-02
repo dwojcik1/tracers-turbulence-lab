@@ -6,17 +6,18 @@ import numpy as np
 import streamlit as st
 
 from sunearthlab.errors import LOAD_ERRORS, explained
+from sunearthlab.mission import mission
+from sunearthlab.ui.controls import control_row, pick_context, server_only
+from sunearthlab.ui.datasets import interval_title
 from sunearthlab.ui.messages import show_problem
+from sunearthlab.ui.plot_state import details_area, show_figure, show_notes, widget_key
+from sunearthlab.ui.text import table_html
 
 from session.field import ION_LABELS, model_field
 from session.products import load_product
-from session.request import request_item, request_problems
+from session.request import request_item
 from tracers_data import craft, prefetch
-from ui.controls import control_row, pick_context, server_only
-from ui.datasets import interval_title
 from ui.notice import show_notice
-from ui.plot_state import details_area, show_figure, show_notes, widget_key
-from ui.text import table_html
 
 _SPECIES = {'e': ('ace', 'Electrons', '#1f77b4'), 'i': ('aci', 'Ions', '#d62728')}
 _PANELS = [('density', 'n<br>[cm⁻³]', 'n'), ('temperature', 'T<br>[eV]', 'T'), ('energy_flux', 'Energy flux<br>[mW/m²]', 'Q'),
@@ -75,7 +76,7 @@ def _rows(moments: dict, b: float) -> tuple:
     return field, particles
 
 
-def render_plasma_page(datasets: dict, info: dict, subsample_pts: int):
+def render_plasma_page(datasets: dict, info: dict):
     import pandas as pd
     from sunearthlab.plots import plot_stack
     if server_only(info):
@@ -86,7 +87,7 @@ def render_plasma_page(datasets: dict, info: dict, subsample_pts: int):
     chosen = bar.pills("Particles", list(_SPECIES), selection_mode="multi", default=list(_SPECIES), key=widget_key("pp_species"),
                        format_func=lambda s: _SPECIES[s][1]) or list(_SPECIES)
     items = {s: request_item(_SPECIES[s][0], 'flux', probe, '', trange) for s in _SPECIES if s in chosen}
-    if problems := request_problems(list(items.values())):
+    if problems := mission().requests.problems(list(items.values())):
         show_problem("This interval is too long for the particle spectra", problems, st.warning)
         return
     moments, errors = {}, []

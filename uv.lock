@@ -838,8 +838,8 @@ wheels = [
 
 [[package]]
 name = "sunearthlab"
-version = "0.1.0"
-source = { git = "https://github.com/dwojcik1/sunearthlab?rev=v0.1.0#eb281cd2a5e613d894a6c8f511f4b52f799d2d42" }
+version = "0.2.0"
+source = { git = "https://github.com/dwojcik1/sunearthlab?rev=v0.2.0#720c8d57d8ff845b9698dbba706331a813a113ae" }
 dependencies = [
     { name = "cdflib" },
     { name = "geopack" },
@@ -880,7 +880,7 @@ requires-dist = [
     { name = "requests", specifier = ">=2.32" },
     { name = "scipy", specifier = ">=1.17" },
     { name = "streamlit", specifier = ">=1.68.0" },
-    { name = "sunearthlab", git = "https://github.com/dwojcik1/sunearthlab?rev=v0.1.0" },
+    { name = "sunearthlab", git = "https://github.com/dwojcik1/sunearthlab?rev=v0.2.0" },
 ]
 
 [[package]]

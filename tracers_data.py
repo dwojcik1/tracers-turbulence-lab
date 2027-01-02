@@ -9,9 +9,7 @@ import hashlib
 import io
 import logging
 import os
-import re
 import time
-from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 
@@ -19,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from sunearthlab import cache, solar_wind, sources
-from sunearthlab.errors import DamagedFile, DataError, NoData, Unreachable
+from sunearthlab.errors import DataError, NoData, Unreachable, reading
 
 log = logging.getLogger(__name__)
 
@@ -142,19 +140,6 @@ def expected_samples(spec: dict, seconds: float) -> float:
     """Samples at the full rate: all of a short interval, and its usual part of each orbit in a long one."""
     inst = INSTRUMENTS[spec['inst']]
     return inst.hz * min(seconds, 600 + inst.duty * seconds)
-
-
-@contextmanager
-def _reading(what: str, hint: str = ''):
-    """Report a failure inside cdflib as a DataError, with the cause in the log. It has no error class of its own:
-    a damaged file raises a KeyError, a UnicodeDecodeError, a zlib.error, ..."""
-    try:
-        yield
-    except DataError:
-        raise
-    except Exception as e:
-        log.exception("Cannot read %s", what)
-        raise DamagedFile(f"{what} could not be read ({type(e).__name__})", hint) from e
 
 
 # Cache on disk
@@ -453,11 +438,12 @@ _WNA = {         # variable -> dataset name, label, unit, logarithmic color scal
 
 def _wave_analysis(data: dict, probe: str, trange) -> dict:
     """Spectrograms of the level 3 wave analysis. Its power is for positive and negative frequencies; twice that is the
-    one-sided power used everywhere else in the app (the two then agree to 0.5 % with the spectra of MSC and EFI). Angles and polarization are left out where the magnetic power is not
-    above the quiet level of MSC: they are random there."""
-    from mission import noise_of
+    one-sided power used everywhere else in the app (the two then agree to 0.5 % with the spectra of MSC and EFI). Angles
+    and polarization are left out where the magnetic power is not above the quiet level of MSC: they are random there."""
+    from sunearthlab.physics import noise_spectrum
+    from spectrum import NOISE
     pre, t, freqs, out = f"ts{probe}_l3_wna_", _epoch(data['Epoch']), _values(data['Frequency']).ravel(), {}
-    weak = 2 * _values(data[f"{pre}bsum"]) < 3 * noise_of('MSC', freqs, 3) if f"{pre}bsum" in data else None
+    weak = 2 * _values(data[f"{pre}bsum"]) < 3 * noise_spectrum(NOISE['MSC'], freqs, 3, extend=False) if f"{pre}bsum" in data else None
     for key, (name, label, unit, log_values) in _WNA.items():
         if pre + key not in data:
             continue
@@ -511,7 +497,7 @@ def load(inst: str, product: str, probe: str, trange, coord: str) -> dict:
         data = fetch(inst, product, probe, coord, trange)
         axis, names, _ = _variables(inst, product, probe, coord)
         about['source'] = str(data.get('source', 'cdaweb'))
-        with _reading(f"the {spec.short} data"):
+        with reading(f"the {spec.short} data"):
             if inst == 'pad':
                 out = _pitch_angles(data, probe, product, trange)
             elif inst == 'wna':
@@ -589,7 +575,7 @@ def roi_list(probe: str) -> pd.DataFrame:
             if not os.path.exists(path):
                 raise Unreachable("the list of passes at the University of Iowa could not be reached",
                                   "You can still type the times of an interval. Try again in a few minutes.") from e
-    with _reading("the list of passes"):
+    with reading("the list of passes"):
         with open(path, 'rb') as f:
             df = pd.read_csv(io.BytesIO(f.read()), comment='#')
         out = pd.DataFrame({'start': pd.to_datetime(df['Start_Epoch']), 'end': pd.to_datetime(df['End_Epoch']),
@@ -602,7 +588,7 @@ def roi_list(probe: str) -> pd.DataFrame:
 def _orbit_sscweb(probe: str, day: pd.Timestamp) -> pd.DataFrame:
     url = f"{SSCWEB}/tracers{probe}/{day:%Y%m%dT%H%M%SZ},{day + pd.Timedelta(days=1):%Y%m%dT%H%M%SZ}/geo/"
     plain = _without_types(sources.get(url, headers={'Accept': 'application/json'}).json())
-    with _reading("the answer of SSCWeb"):
+    with reading("the answer of SSCWeb"):
         data = plain['Result'].get('Data') or []
         if not data:
             raise NoData("SSCWeb has no orbit of this day")
@@ -627,7 +613,7 @@ def _orbit_from_msc(where: str, probe: str, day: pd.Timestamp) -> pd.DataFrame:
     url = _daily_file(where, INSTRUMENTS['msc'].archive, probe, day)
     if not url:
         raise NoData("no MSC file of this day to take the orbit from")
-    with _reading("the orbit in the MSC file"):
+    with reading("the orbit in the MSC file"):
         cdf = sources.remote(url)
         t, (r, colat, lon) = _epoch(cdf.read('Epoch').ravel()), _values(cdf.read(f"ts{probe}_location")).T
         ok = np.isfinite(r) & np.r_[True, np.diff(t) > 20e9]          # one packet in 20 s is enough
@@ -697,86 +683,3 @@ def magnetic_place(df: pd.DataFrame) -> pd.DataFrame:
 def load_omni(start, end) -> pd.DataFrame:
     """1-min OMNI for [start, end]."""
     return solar_wind.load(start, end, os.path.join(CACHE_DIR, 'omni'))
-
-
-# Uploaded CDF files
-
-def _cdf_times(cdf, tvar: str, names: list):
-    """A time axis as a DatetimeIndex, or None when the file has no usable one."""
-    import cdflib
-    if tvar not in names:
-        return None
-    vals = np.asarray(cdf.varget(tvar))
-    if vals.size == 0:
-        return None
-    if cdf.varinq(tvar).Data_Type_Description in ('CDF_EPOCH', 'CDF_EPOCH16', 'CDF_TIME_TT2000'):
-        return pd.DatetimeIndex(cdflib.cdfepoch.to_datetime(vals), name='time')
-    return pd.DatetimeIndex(pd.to_datetime(vals.astype(np.float64), unit='s'), name='time')
-
-
-def read_cdf(raw: bytes) -> dict:
-    """Time series of a CDF file as {variable: DataFrame}: every variable with one value
-    or a vector of 2 to 4 components per time, on its own time axis (DEPEND_0)."""
-    import tempfile
-    import cdflib
-    with tempfile.NamedTemporaryFile(suffix='.cdf', delete=False) as tmp:
-        tmp.write(raw)
-        path = tmp.name
-    try:
-        with _reading("the uploaded file", "Download the file again from where you got it, "
-                                            "and check that it opens in another program, such as Autoplot."):
-            cdf = cdflib.CDF(path)
-            info = cdf.cdf_info()
-            names = list(info.zVariables) + list(info.rVariables)
-            groups = {}
-            for v in names:
-                d = cdf.varattsget(v).get('DEPEND_0')
-                if isinstance(d, str) and d in names and d != v:
-                    groups.setdefault(d, []).append(v)
-        if not groups:
-            raise NoData("no variable in the file names its time axis (DEPEND_0)", "Choose a CDF file that follows the ISTP "
-                         "conventions, as those of CDAWeb do.")
-        out = {}
-        for tvar, members in groups.items():
-            with _reading(f"the time axis {tvar}"):
-                times = _cdf_times(cdf, tvar, names)
-            if times is None or len(times) < 3:
-                continue
-            for v in members:
-                try:
-                    with _reading(f"{v} of the uploaded file"):
-                        arr = np.asarray(cdf.varget(v))
-                except DataError:       # a variable without records or a damaged one: the others can still be used
-                    continue
-                if arr.dtype.kind not in 'fiu' or arr.ndim not in (1, 2) or len(arr) != len(times):
-                    continue
-                arr = arr.astype(np.float64)
-                atts = cdf.varattsget(v)
-                fill = atts.get('FILLVAL')
-                if fill is not None:
-                    arr[np.isclose(arr, float(np.asarray(fill).ravel()[0]))] = np.nan
-                arr[np.abs(arr) > 1e30] = np.nan
-                unit, coord = str(atts.get('UNITS', '') or '').strip(), ''
-                if m := re.fullmatch(rf"(.*\S)\s+({'|'.join(COORDS).upper()})", unit):        # as this app exports them
-                    unit, coord = m.groups()
-                unit = unit.replace('^-3', '⁻³').replace('^3', '³')
-                if arr.ndim == 1:
-                    df = pd.DataFrame({v: arr}, index=times)
-                    df.attrs.update(kind='scalar', label=v, unit=unit)
-                elif arr.shape[1] in (2, 3, 4):
-                    df = pd.DataFrame(arr, columns=['X', 'Y', 'Z', 'T'][:arr.shape[1]], index=times)
-                    if 'T' not in df:
-                        df['T'] = np.sqrt((arr ** 2).sum(axis=1))
-                    df.attrs.update(kind='vector', label=v, unit=unit)
-                else:
-                    continue
-                df = df[~df.index.duplicated()].sort_index()
-                if np.isfinite(df.to_numpy()).any():
-                    df.attrs.update(inst='', instrument='CDF', product='', probe='', level='', coord=coord if arr.ndim == 2 else '')
-                    out[v] = df
-        if not out:
-            raise NoData("the file has no time series with one value or a vector of 2 to 4 components per time",
-                         "Choose another CDF file, or load the data with the form.")
-        return out
-    finally:
-        os.unlink(path)

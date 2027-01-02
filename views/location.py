@@ -7,24 +7,23 @@ import numpy as np
 import streamlit as st
 
 from sunearthlab.errors import LOAD_ERRORS, explained
+from sunearthlab.session.address import interval_text
+from sunearthlab.ui.controls import control_row, server_only
 from sunearthlab.ui.messages import show_problem
+from sunearthlab.ui.plot_pages import beside_figure
+from sunearthlab.ui.plot_state import show_figure, show_notes, widget_key
 
 from session.field import model_field
-from session.products import load_product
 from session.positions import OMNI_PAD_H, clock_angle, cone_angle, middle_mlt, separation, solar_wind, track, upstream
-from session.request import interval_text
+from session.products import load_product
 from tracers_data import SPACECRAFT, craft
-from ui.controls import control_row, page_head, server_only
 from ui.dial import CRAFT_COLORS, polar_dial
-from ui.plot_pages import PAGE_TITLES, beside_figure
-from ui.plot_state import show_figure, show_notes, widget_key
 
 _VIEWS = ["Location", "Upstream Solar Wind", "Model Magnetic Field"]
 _ORBIT_PAD_MIN = 48            # minutes of orbit drawn either side of the interval: one orbit in all
 
 
-def render_context_page(datasets: dict, info: dict, subsample_pts: int):
-    page_head(PAGE_TITLES['render_context_page'])
+def render_context_page(datasets: dict, info: dict):
     if server_only(info):
         return
     spans = list(dict.fromkeys(tuple(t) for _, t in info['contexts']))

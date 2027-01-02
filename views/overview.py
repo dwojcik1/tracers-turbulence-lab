@@ -6,18 +6,19 @@ import numpy as np
 import streamlit as st
 
 from sunearthlab.errors import LOAD_ERRORS, DataError, combined, explained
+from sunearthlab.mission import mission
 from sunearthlab.sources import forget_failures
+from sunearthlab.ui.controls import control_row, pick_context, server_only
+from sunearthlab.ui.datasets import interval_title, title_span
+from sunearthlab.ui.drawing import DRAWN_POINTS, spectrogram_panel, subsample
 from sunearthlab.ui.messages import show_problem
+from sunearthlab.ui.plot_state import details_area, plot_suffix, show_figure, show_notes, widget_key
 from sunearthlab.ui.timing import timed
 
 from session.field import gyro_marks, marks_note
 from session.products import load_product
-from session.request import request_item, request_problems
+from session.request import request_item
 from tracers_data import INSTRUMENTS, SPACECRAFT, WAVEFORM_HZ, craft, prefetch
-from ui.controls import control_row, pick_context, server_only
-from ui.datasets import interval_title, title_span
-from ui.drawing import spectrogram_panel, subsample
-from ui.plot_state import details_area, plot_suffix, show_figure, show_notes, widget_key
 
 # panel -> instrument, product, coordinates and, for level 3, the name of the dataset
 _PANELS = {"Electrons": ('ace', 'flux', ''), "Pitch Angles": ('pad', 'angles', '', 'Pitch Angles 0.1–1 keV'), "Ions": ('aci', 'flux', ''),
@@ -32,7 +33,7 @@ def _wave_power(inst: str, product: str, coord: str, probe: str, trange: tuple):
     """(times, frequencies, PSD summed over the components, attrs) of a wave sensor."""
     import pandas as pd
     from wave_sensors import wave_spectrogram
-    from ui.datasets import vector_components
+    from sunearthlab.ui.datasets import vector_components
     df = next(iter(load_product(inst, product, probe, trange, coord).values()))
     t, f, p = wave_spectrogram(df[vector_components(df)].to_numpy(), df.index.values.astype('datetime64[ns]').astype(np.int64),
                                1 / WAVEFORM_HZ, df.attrs['lowest_hz'])
@@ -45,7 +46,7 @@ def _panel_data(probe: str, trange: tuple, panels: list) -> tuple:
     out, errors = {}, []
     wanted = {}
     for name, it in items.items():
-        if problems := request_problems([it]):
+        if problems := mission().requests.problems([it]):
             errors.append(combined(problems))
         elif probe in INSTRUMENTS[it['inst']].craft:
             wanted[name] = it
@@ -69,7 +70,7 @@ _L3_NOTE = ("Level 3: the pitch angle is that between the electrons and the magn
             "polarization; both are drawn only where the magnetic power is above the quiet level of MSC.")
 
 
-def render_overview(datasets: dict, info: dict, subsample_pts: int):
+def render_overview(datasets: dict, info: dict):
     import pandas as pd
     from sunearthlab.plots import plot_stack, with_gaps, COMPONENT_COLORS
     if server_only(info):
@@ -103,7 +104,7 @@ def render_overview(datasets: dict, info: dict, subsample_pts: int):
             out.append(spectrogram_panel(name, d))
             times = d.index
         else:
-            sub = subsample(d[['Bx', 'By', 'Bz']], max(3000, subsample_pts // 4))
+            sub = subsample(d[['Bx', 'By', 'Bz']], max(3000, DRAWN_POINTS // 4))
             out.append({'kind': 'lines', 'ytitle': "δB FAC<br>[nT]", 'traces': [
                 (f"δB<sub>{s}</sub>", sub.index, sub[c].to_numpy(), color)
                 for c, s, color in zip(sub, ('⊥1', '⊥2', '∥'), COMPONENT_COLORS)]})

@@ -5,14 +5,13 @@ The orbit preview on the Load Data page.
 import streamlit as st
 
 from sunearthlab.errors import LOAD_ERRORS, explained
+from sunearthlab.ui.form_parts import duration_problem, step_heading, time_range_inputs, time_text
 from sunearthlab.ui.messages import show_problem
+from sunearthlab.ui.plot_state import show_figure
 
 from session.positions import track
-from session.request import TIME_FORMAT
 from tracers_data import SPACECRAFT, craft
 from ui.dial import CRAFT_COLORS, polar_dial
-from ui.form_parts import step_heading, time_range_inputs
-from ui.plot_state import show_figure
 
 MAX_ORBIT_HOURS = 48
 
@@ -26,18 +25,15 @@ def render_orbit_form():
     for k, v in (("orb_start_date", date(2025, 12, 22)), ("orb_start_time", dtime(20, 0)),
                  ("orb_end_date", date(2025, 12, 22)), ("orb_end_time", dtime(21, 40))):
         st.session_state.setdefault(k, v)
-    start, end = time_range_inputs("orb_")
+    start, end = time_range_inputs("orb_", step=1)
     hours = (end - start).total_seconds() / 3600
     st.caption(f"One orbit takes about 97 minutes. Up to {MAX_ORBIT_HOURS} hours.")
-    if hours <= 0:
-        st.error("The end must be after the start. Change one of the two.")
-    elif hours > MAX_ORBIT_HOURS:
+    if not duration_problem(start, end) and hours > MAX_ORBIT_HOURS:
         st.warning(f"The interval is {hours:.0f} hours long. Choose at most {MAX_ORBIT_HOURS} hours.")
     if not probes:
         st.caption("Pick at least one spacecraft")
     if st.button("Plot Orbits", type="primary", width="stretch", disabled=not (0 < hours <= MAX_ORBIT_HOURS) or not probes):
-        st.session_state["orb_request"] = (tuple(p for p in SPACECRAFT if p in probes), start.strftime(TIME_FORMAT),
-                                           end.strftime(TIME_FORMAT))
+        st.session_state["orb_request"] = (tuple(p for p in SPACECRAFT if p in probes), time_text(start), time_text(end))
     req = st.session_state.get("orb_request")
     if not req:
         return

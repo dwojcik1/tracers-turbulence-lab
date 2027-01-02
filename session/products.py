@@ -67,3 +67,20 @@ def pass_of(probe: str, trange):
     if not len(roi) or overlap.max() <= 0:
         return None
     return roi, int(np.argmax(overlap))
+
+
+def neighbor_pass(probe: str, trange, direction: int):
+    """The interval moved to the region of interest before (-1) or after (+1), or None outside of one."""
+    import pandas as pd
+    found = pass_of(probe, trange)
+    if found is None:
+        return None
+    roi, i = found
+    if not 0 <= i + direction < len(roi):
+        return None
+    a, b = (pd.Timestamp(t) for t in trange)
+    here, there = roi.iloc[i], roi.iloc[i + direction]
+    if (b - a) > 3 * (here['end'] - here['start']):
+        return None                                   # several passes: move by the length of the interval
+    start, end = there['start'] + (a - here['start']), there['end'] + (b - here['end'])
+    return (start, end) if end > start else None
